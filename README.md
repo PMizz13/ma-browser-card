@@ -40,7 +40,7 @@ A Music Assistant browser card for Home Assistant. Browse your music library - a
 
 ## Requirements
 
-- [Home Assistant](https://www.home-assistant.io/) with [HACS](https://hacs.xyz/)
+- [Home Assistant](https://www.home-assistant.io/) ( [HACS](https://hacs.xyz/) is needed on pre 2026.11 HA installs)
 - [Music Assistant](https://music-assistant.io/) server (v2.8+)
 - Music Assistant Home Assistant integration installed
 
