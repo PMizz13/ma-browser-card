@@ -1,4 +1,4 @@
-# Music Assistant Browser Card
+# Music Assistant Media Hub (Formerly Music Assistant Browser Card)
 
 
 [![Downloads](https://img.shields.io/github/downloads/PMizz13/ma-browser-card/total?style=for-the-badge)](https://github.com/PMizz13/ma-browser-card/releases)
@@ -157,6 +157,9 @@ click_action: play               # play (default), enqueue, or browse
                                   # including "Browse tracks", regardless of this setting
 artist_album_sort: off          # album order on an artist page: off (as returned by MA, default)
                                 #   | year_desc (newest first) | year_asc (oldest first) | alpha (A-Z)
+favourites_sort: alpha          # order of favourite playlists, albums, artists, tracks and radio:
+                                #   alpha (A-Z, default) | last_played | most_played | least_played
+                                #   (play counts as recorded by MA; never-played items are included)
 
 show_podcasts: false             # Optional — adds a Podcasts section to the sidebar and search
 show_audiobooks: false           # Optional — adds an Audiobooks section to the sidebar and search
@@ -251,7 +254,8 @@ show_all_playing_players: true  # strip above the player bar listing other playi
 | `favourite_tracks`   | No       | 0       | Set number of favourite tracks to display                        |
 | `continue_podcasts`  | No       | 10      | Requires `show_podcasts` + `ma_token`. Checks this many favourited podcasts for their next unfinished episode |
 | `continue_audiobooks`| No       | 10      | Requires `show_audiobooks` + `ma_token`. Number of in-progress audiobooks to show |
-| `album_artist_sort`  | No       | off      | Album order on an artist page: off (as returned by MA, default), year_desc (newest first), year_asc (oldest first), alpha (A-Z)o |
+| `album_artist_sort`  | No       | off     | Album order on an artist page: off (as returned by MA, default), year_desc (newest first), year_asc (oldest first), alpha (A-Z)o |
+| `favourites_sort`    | No       | alpha   | Order of favourites: alpha (A-Z,), last_played, most_played, least_played |
 | **Appearance**       |          |         |                                                                  |
 | `title`              | No       | Music   | Text for title card                                              |
 | `subtitle`           | No       | Music Assistant | Subtitle for card                                        |
