@@ -1,6 +1,6 @@
 /**
- * MA Browser Card  v3.12.0
- * A full-featured Music Assistant browser card for Home Assistant
+ * Music Assistant Media Hub  v3.13.0
+ * A full-featured Music Assistant media browser and player card for Home Assistant
  * GitHub: https://github.com/PMizz13/ma-browser-card
  *
  * Installation:
@@ -61,6 +61,9 @@
  *                                    #   favourites" (whichever applies) for items MA can favourite.
  *   artist_album_sort: off          # album order on an artist page: off (as returned by MA, default)
  *                                   #   | year_desc (newest first) | year_asc (oldest first) | alpha (A-Z)
+ *   favourites_sort: alpha          # order of favourite playlists, albums, artists, tracks and radio:
+ *                                   #   alpha (A-Z, default) | last_played | most_played | least_played
+ *                                   #   (play counts as recorded by MA; never-played items are kept)
  *
  *   # Optional content types (off by default)
  *   show_podcasts: false
@@ -361,6 +364,15 @@ const CSS = `
   .album-card:hover .play-circle { transform:scale(1); }
   .playing-badge { position:absolute; bottom:5px; left:5px; z-index:3; background:var(--gold); border-radius:var(--r-sm); padding:2px 5px; font-size:calc(9px * var(--fs,1)); color:#111; font-weight:600; display:none; }
   .album-card.now-playing .playing-badge { display:block; }
+  /* Tapped, waiting for the player (e.g. a Cast group connecting) */
+  .album-card.play-pending .a-art-wrap { border-color:var(--gold); box-shadow:0 0 0 1px var(--gold); }
+  .album-card.play-pending .a-overlay { opacity:1; }
+  .album-card.play-pending .play-circle { display:none; }
+  .album-card.play-pending .a-art-wrap::after { content:''; position:absolute; inset:0; margin:auto; z-index:4; width:26px; height:26px; border:3px solid rgba(255,255,255,.35); border-top-color:var(--gold); border-radius:50%; animation:spin .75s linear infinite; }
+  .artist-card.play-pending .ar-img { border-color:var(--gold); animation:shimmer 1s ease-in-out infinite; }
+  .track-row.play-pending { background:var(--gold-bg); }
+  .track-row.play-pending .tr-name { color:var(--gold); }
+  .track-row.play-pending::after { content:''; flex:0 0 14px; width:14px; height:14px; border:2px solid var(--bg3); border-top-color:var(--gold); border-radius:50%; animation:spin .75s linear infinite; }
   .a-name { font-size:calc(11.5px * var(--fs,1)); font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--t1); }
   .a-artist { font-size:calc(10.5px * var(--fs,1)); color:var(--t3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px; }
   .a-year { font-size:calc(10px * var(--fs,1)); color:var(--t3); opacity:.7; }
@@ -859,6 +871,25 @@ class MABrowserCard extends HTMLElement {
     const r=res.response??res; return r.items??(Array.isArray(r)?r:[]);
   }
 
+  // ── FAVOURITES SORT ───────────────────────────────────────────
+  // Config: favourites_sort = alpha (default) | last_played | most_played | least_played
+  // Sorting is done by MA, so a limit of N gives the true top N. Items with no plays are
+  // still included (they sort last for last_played / most_played, first for least_played).
+  _favSortMode() {
+    const m=this._config.favourites_sort;
+    return ['alpha','last_played','most_played','least_played'].includes(m)?m:'alpha';
+  }
+  _favOrderBy() {
+    return {alpha:'sort_name',last_played:'last_played_desc',most_played:'play_count_desc',least_played:'play_count'}[this._favSortMode()];
+  }
+  async _getFavourites(mediaType, limit) {
+    const orderBy=this._favOrderBy();
+    if(orderBy==='sort_name') return this._getLibrary(mediaType,'sort_name',limit,true);
+    try { return await this._getLibrary(mediaType,orderBy,limit,true); }
+    catch(e) { console.warn('[MA Card] favourites sort "'+orderBy+'" failed for '+mediaType+', using A-Z:',e.message); }
+    return this._getLibrary(mediaType,'sort_name',limit,true);
+  }
+
   // ── LAZY LOADING ──────────────────────────────────────────────
   _pageSize() { const n=parseInt(this._config.page_size,10); return n>=10?Math.min(n,500):48; }
   _lazyStop() {
@@ -951,6 +982,14 @@ class MABrowserCard extends HTMLElement {
     // Still on the "any media_player" fallback list (MA players haven't appeared yet):
     // music_assistant.play_media would silently do nothing, so tell the user instead.
     if(this._playersAreFallback){this._toast('Waiting for Music Assistant players\u2026');return;}
+    // One play request at a time: casting can take seconds, and extra taps used to queue
+    // more play_media calls that all fired later (and couldn't be cancelled).
+    if(!this._playBegin(uri)) return;
+    try { await this._playMediaSend(uri,mediaType,enqueue); }
+    catch(e) { console.warn('[MA Card] play failed:',e); this._toast(`Couldn\u2019t start playback: ${e?.message||e}`); }
+    finally { this._playEnd(); }
+  }
+  async _playMediaSend(uri, mediaType, enqueue) {
     const isShuffle    = enqueue === 'shuffle';
     const isShuffleAdd = enqueue === 'shuffle_add';
     const isPlayNow    = enqueue === 'play' || isShuffle;
@@ -968,6 +1007,31 @@ class MABrowserCard extends HTMLElement {
     const maEnqueue = (enqueue === 'add' || isShuffleAdd) ? 'add' : enqueue === 'next' ? 'next' : 'play';
     await this._hass.callService('music_assistant','play_media',{entity_id:this._selectedPlayer,media_id:uri,media_type:mediaType||'album',enqueue:maEnqueue});
     this._lastNpKey='';
+  }
+
+  // ── PLAY IN-FLIGHT GUARD ──────────────────────────────────────
+  // While a play request is in flight (e.g. a Cast group connecting) further play requests are
+  // dropped, and the tapped tile shows a pending state straight away. A watchdog releases the
+  // guard if a call never resolves, so a tile can't get stuck.
+  _playBegin(key, maxMs=20000) {
+    if(this._playBusy){
+      if(key!==this._playBusy.key) this._toast('Still starting playback\u2026');
+      return false;
+    }
+    this._playBusy={key,timer:setTimeout(()=>this._playEnd(),maxMs)};
+    this._applyPending();
+    return true;
+  }
+  _playEnd() {
+    if(!this._playBusy) return;
+    clearTimeout(this._playBusy.timer); this._playBusy=null;
+    this._applyPending();
+  }
+  _applyPending() {
+    const key=this._playBusy?.key;
+    this._scroll()?.querySelectorAll('.album-card,.artist-card,.track-row').forEach(el=>{
+      el.classList.toggle('play-pending',!!key&&el.dataset.uri===key);
+    });
   }
 
   // ── MA WEBSOCKET ──────────────────────────────────────────────
@@ -1478,11 +1542,11 @@ class MABrowserCard extends HTMLElement {
       const wantAudiobookContinue=this._config.show_audiobooks&&(sec.continue_audiobooks??10);
       const wantPodcastNextUp=this._config.show_podcasts&&(sec.continue_podcasts??10);
       const results=await Promise.allSettled([
-        (sec.favourite_playlists??0) ? this._getLibrary('playlist','sort_name',sec.favourite_playlists,true) : Promise.resolve([]),
-        (sec.favourite_albums??0)    ? this._getLibrary('album','sort_name',sec.favourite_albums,true)       : Promise.resolve([]),
-        (sec.favourite_artists??0)   ? this._getLibrary('artist','sort_name',sec.favourite_artists,true)     : Promise.resolve([]),
-        (sec.favourite_tracks??0)    ? this._getLibrary('track','sort_name',sec.favourite_tracks,true)       : Promise.resolve([]),
-        (sec.radio??50)              ? this._getLibrary('radio','sort_name',sec.radio??50,true)               : Promise.resolve([]),
+        (sec.favourite_playlists??0) ? this._getFavourites('playlist',sec.favourite_playlists) : Promise.resolve([]),
+        (sec.favourite_albums??0)    ? this._getFavourites('album',sec.favourite_albums)                       : Promise.resolve([]),
+        (sec.favourite_artists??0)   ? this._getFavourites('artist',sec.favourite_artists)                     : Promise.resolve([]),
+        (sec.favourite_tracks??0)    ? this._getFavourites('track',sec.favourite_tracks)                       : Promise.resolve([]),
+        (sec.radio??50)              ? this._getFavourites('radio',sec.radio??50)                               : Promise.resolve([]),
         (sec.recently_played??20)    ? this._fetchRecentlyPlayed(sec.recently_played??20)                    : Promise.resolve([]),
         (sec.recently_added??20)     ? this._fetchRecentlyAdded(sec.recently_added??20)                     : Promise.resolve([]),
         (sec.discover??20)           ? this._fetchLibrary('album','random',sec.discover??20)                 : Promise.resolve([]),
@@ -1513,8 +1577,8 @@ class MABrowserCard extends HTMLElement {
 
   // Paged library view: loads one batch up front, then more as the user scrolls.
   // Loaded pages are cached (same TTL as _getLibrary) so going back is instant.
-  async _renderLibraryList({title,mediaType,wrapClass,cardFn,favoritesOnly=false,retry}) {
-    const orderBy='sort_name', size=this._pageSize();
+  async _renderLibraryList({title,mediaType,wrapClass,cardFn,favoritesOnly=false,orderBy='sort_name',retry}) {
+    const size=this._pageSize();
     const key=`${mediaType}:${orderBy}:${favoritesOnly}:paged:${size}`;
     let entry=this._libCache[key];
     if(entry&&Date.now()-entry.ts>=this._libCacheTTL) entry=null;
@@ -1657,12 +1721,19 @@ class MABrowserCard extends HTMLElement {
   async _renderPlaylists() { return this._renderLibraryList({title:'Playlists',mediaType:'playlist',wrapClass:'album-grid',cardFn:a=>this._albumCardHtml(a,'playlist'),retry:()=>this._renderPlaylists()}); }
   async _renderPodcasts() { return this._renderLibraryList({title:'Podcasts',mediaType:'podcast',wrapClass:'album-grid',cardFn:a=>this._albumCardHtml(a,'podcast'),retry:()=>this._renderPodcasts()}); }
   async _renderAudiobooks() { return this._renderLibraryList({title:'Audiobooks',mediaType:'audiobook',wrapClass:'album-grid',cardFn:a=>this._albumCardHtml(a,'audiobook'),retry:()=>this._renderAudiobooks()}); }
-  async _renderRadio() { return this._renderLibraryList({title:'Radio Stations',mediaType:'radio',wrapClass:'radio-grid',cardFn:a=>this._radioCardHtml(a),favoritesOnly:true,retry:()=>this._renderRadio()}); }
+  async _renderRadio() { return this._renderLibraryList({title:'Radio Stations',mediaType:'radio',wrapClass:'radio-grid',cardFn:a=>this._radioCardHtml(a),favoritesOnly:true,orderBy:this._favOrderBy(),retry:()=>this._renderRadio()}); }
 
   async _playAll(items,shuffle) {
     if(!items.length||!this._selectedPlayer){if(!this._selectedPlayer)alert('Select a player first');return;}
     // Same guard as _playMedia: don't fire music_assistant.play_media at a non-MA fallback player.
     if(this._playersAreFallback){this._toast('Waiting for Music Assistant players\u2026');return;}
+    if(!this._playBegin('__play_all__',120000)) return;
+    this._toast('Starting playback\u2026');
+    try { await this._playAllSend(items,shuffle); }
+    catch(e) { console.warn('[MA Card] play all failed:',e); this._toast(`Couldn\u2019t start playback: ${e?.message||e}`); }
+    finally { this._playEnd(); }
+  }
+  async _playAllSend(items,shuffle) {
     // Clear the existing queue first (same as "Play now" / "Shuffle now"), otherwise the new
     // items are appended after whatever was already queued and the old album plays on.
     try { await this._hass.callService('media_player','clear_playlist',{entity_id:this._selectedPlayer}); }
@@ -1957,6 +2028,7 @@ class MABrowserCard extends HTMLElement {
   }
   _dismissCtx(){if(this._ctxMenu){this._ctxMenu.remove();this._ctxMenu=null;}}
   _highlightNowPlaying() {
+    this._applyPending();
     if(!this._nowPlayingUri) return;
     this._scroll().querySelectorAll('.album-card').forEach(card=>card.classList.toggle('now-playing',card.dataset.uri===this._nowPlayingUri));
   }
@@ -2122,15 +2194,15 @@ class MABrowserCard extends HTMLElement {
 customElements.define('ma-browser-card', MABrowserCard);
 window.customCards = window.customCards || [];
 window.customCards.push({
-  type:'ma-browser-card', name:'MA Browser Card',
-  description:'A full-featured Music Assistant browser card.',
+  type:'ma-browser-card', name:'Music Assistant Media Hub',
+  description:'A full-featured Music Assistant media browser and player card.',
   preview:true, documentationURL:'https://github.com/PMizz13/ma-browser-card',
   getEntitySuggestion:(hass,entityId)=>{
     if(entityId.split('.')[0]!=='media_player') return null;
     const state=hass.states[entityId];
     const isMassPlayer=state?.attributes.app_id==='music_assistant'||state?.attributes.mass_player_type||state?.attributes.active_queue;
     if(!isMassPlayer) return null;
-    return{label:'MA Browser Card',config:{type:'custom:ma-browser-card',config_entry_id:'YOUR_MA_CONFIG_ENTRY_ID',ma_url:'http://YOUR_MA_IP:8095'}};
+    return{label:'Music Assistant Media Hub',config:{type:'custom:ma-browser-card',config_entry_id:'YOUR_MA_CONFIG_ENTRY_ID',ma_url:'http://YOUR_MA_IP:8095'}};
   },
 });
 
@@ -2275,6 +2347,7 @@ class MABrowserCardEditor extends HTMLElement {
       +'<div class="section-title">Behaviour</div>'
       +'<div class="field-row"><label>Single click action</label><select id="click_action"><option value="play"'+(ca==='play'?' selected':'')+'>Play immediately (default)</option><option value="enqueue"'+(ca==='enqueue'?' selected':'')+'>Add to queue</option><option value="browse"'+(ca==='browse'?' selected':'')+'>Browse (show tracks)</option></select><div class="hint">Browse opens an album or playlist\u2019s track list instead of playing it (artists already open their albums this way). Requires an MA access token. Also available any time via right-click / long-press \u2192 "Browse tracks", regardless of this setting</div></div>'
       +this._selectField('artist_album_sort','Artist page album order',[{value:'off',label:'Off (order provided by Music Assistant, default)'},{value:'year_desc',label:'Year: newest first'},{value:'year_asc',label:'Year: oldest first'},{value:'alpha',label:'Alphabetical (A-Z)'}],this._v('artist_album_sort','off'),'Order of albums when you open an artist')
+      +this._selectField('favourites_sort','Favourites sort order',[{value:'alpha',label:'Alphabetical (A-Z, default)'},{value:'last_played',label:'Last played'},{value:'most_played',label:'Most played'},{value:'least_played',label:'Least played'}],this._v('favourites_sort','alpha'),'Order of favourite playlists, albums, artists, tracks and radio. Play counts are as recorded by Music Assistant; items with no plays are still shown')
       +'<div class="section-title">Content Types</div>'
       +'<div class="toggle-row"><div><div class="toggle-label">Show Podcasts</div><div class="toggle-hint">Adds a Podcasts section to the sidebar and search</div></div><label class="toggle-switch"><input type="checkbox" id="show_podcasts"'+(spc?' checked':'')+' /><span class="toggle-track"></span></label></div>'
       +'<div class="toggle-row"><div><div class="toggle-label">Show Audiobooks</div><div class="toggle-hint">Adds an Audiobooks section to the sidebar and search</div></div><label class="toggle-switch"><input type="checkbox" id="show_audiobooks"'+(sab?' checked':'')+' /><span class="toggle-track"></span></label></div>'
@@ -2429,7 +2502,7 @@ class MABrowserCardEditor extends HTMLElement {
     ['config_entry_id','ma_url','ma_addon_slug','title','subtitle','icon','area'].forEach(id=>{const el=sr.getElementById(id);if(el)el.addEventListener('change',()=>self._set(id,el.value.trim()||undefined));});
     const tokenEl=sr.getElementById('ma_token');if(tokenEl)tokenEl.addEventListener('change',()=>self._set('ma_token',tokenEl.value.trim()||undefined));
     self._attachPlayersListeners();
-    ['sidebar_position','player_position','theme','click_action','artist_album_sort','default_player'].forEach(id=>{const el=sr.getElementById(id);if(el)el.addEventListener('change',()=>self._set(id,el.value));});
+    ['sidebar_position','player_position','theme','click_action','artist_album_sort','favourites_sort','default_player'].forEach(id=>{const el=sr.getElementById(id);if(el)el.addEventListener('change',()=>self._set(id,el.value));});
     const showTitle=sr.getElementById('show_title');if(showTitle)showTitle.addEventListener('change',()=>self._set('show_title',showTitle.checked));
     const showPodcasts=sr.getElementById('show_podcasts');if(showPodcasts)showPodcasts.addEventListener('change',()=>self._set('show_podcasts',showPodcasts.checked));
     ['auto_follow','use_app_area','show_all_playing_players'].forEach(id=>{const el=sr.getElementById(id);if(el)el.addEventListener('change',()=>self._set(id,el.checked));});
