@@ -1,5 +1,15 @@
 # MA Browser Card
 
+## V 3.13.0
+** Please Note Name Change**
+From this release the card will appear in the dashboard list and Marketplace as "Music Assistant Media Hub" to better reflect what the card now does. The code of the card will still display ma-browser-card in places and this is to help prevent breaking changes.
+
+Added
+
+Now displays item as busy when when sending a request to Music Assistant and other clicks will not be registered until the initial request has been completed or timed out.
+You can now choose what order your favourited items are displayed. Alphabetical, last played or by play count.
+
+
 ## V 3.12.0
 - When scrolling through a section then drilling down, clicking back will now return you to where you got to rather than the top of the list again
 - When searching and the browsing an album/artist/playlist and then click back you are now returned to your search rather than home
