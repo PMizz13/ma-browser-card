@@ -1,5 +1,5 @@
 /**
- * Music Assistant Media Hub  v3.13.1b
+ * Music Assistant Media Hub  v3.13.1b2
  * A full-featured Music Assistant media browser and player card for Home Assistant
  * GitHub: https://github.com/PMizz13/ma-browser-card
  *
@@ -1652,6 +1652,22 @@ class MABrowserCard extends HTMLElement {
           artistTracks=out.slice(0,50);
         }
       }
+      // Some providers (e.g. Qobuz) expose no artist track list to MA, so artist_tracks can come back
+      // nearly empty. Top up from a provider-wide search, keeping only tracks by this artist.
+      if(artistTracks.length<50){
+        try {
+          const res=await this._search(artistName,50,false);
+          const want=String(artistName).trim().toLowerCase();
+          const byArtist=(res.tracks??[]).filter(t=>(t.artists||[]).some(a=>String(a.name||'').trim().toLowerCase()===want));
+          const seen=new Set(artistTracks.map(t=>t.uri)), seenName=new Set(artistTracks.map(t=>`${String(t.name||'').toLowerCase()}|${String(t.version||'').toLowerCase()}|${String(t.album?.name||'').toLowerCase()}`));
+          for(const t of byArtist){
+            const nk=`${String(t.name||'').toLowerCase()}|${String(t.version||'').toLowerCase()}|${String(t.album?.name||'').toLowerCase()}`;
+            if((t.uri&&seen.has(t.uri))||seenName.has(nk)) continue;
+            if(t.uri) seen.add(t.uri); seenName.add(nk); artistTracks.push(t);
+          }
+          artistTracks=artistTracks.slice(0,50);
+        } catch(e) { console.warn('[MA Card] artist track search top-up failed:',e.message); }
+      }
       // Fallback (no ma_token / lookup failed): search across providers, with a much larger limit.
       if(!albums){
         const res=await this._search(artistName,100,false);
@@ -1887,7 +1903,7 @@ class MABrowserCard extends HTMLElement {
     const artUrl=this._artUrl(item);
     const ph=this._placeholder('track');
     const artAttrs=artUrl?`data-img="${this._esc(artUrl)}" data-placeholder-type="track"`:'';
-    const artist=this._artistName(item),meta=inAlbum?artist:[artist,item.album?.name].filter(Boolean).join(' &middot; ');
+    const artist=this._artistName(item),meta=inAlbum?artist:[artist,item.album?.name].filter(Boolean).join(' \u00b7 ');
     const uri=item.uri||'',name=item.name||'';
     return `<div class="track-row" data-uri="${this._esc(uri)}" data-type="track" data-name="${this._esc(name)}"${noFav?' data-nofav="1"':this._favAttr(item)}>
       <div class="tr-num">${num}</div><div class="tr-art" ${artAttrs}>${ph}</div>
