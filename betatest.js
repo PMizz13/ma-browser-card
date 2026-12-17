@@ -1,5 +1,5 @@
 /**
- * Music Assistant Media Hub  v3.13.1b2
+ * Music Assistant Media Hub  v3.13.1b3
  * A full-featured Music Assistant media browser and player card for Home Assistant
  * GitHub: https://github.com/PMizz13/ma-browser-card
  *
@@ -2111,6 +2111,7 @@ class MABrowserCard extends HTMLElement {
       const currentId=queueState?.current_item?.queue_item_id;
       let curPos=currentId?queueItems.findIndex(it=>it.queue_item_id===currentId):-1;
       if(curPos<0) curPos=currentIndex-historyStart;
+      this._updateQueueHeader(queueState?.current_item);
       qScroll.innerHTML=queueItems.map((item,i)=>{
         const img=item.image;
         const artUrl=img?(img.proxy_id?`${this._maUrl}/imageproxy/${img.proxy_id}`:`${this._maUrl}/imageproxy?path=${encodeURIComponent(img.path)}&provider=${encodeURIComponent(img.provider)}&size=80&fmt=jpeg`):null;
@@ -2227,6 +2228,24 @@ class MABrowserCard extends HTMLElement {
     const contentId=state.attributes.media_content_id||'';
     if(contentId!==this._nowPlayingUri){this._nowPlayingUri=contentId;this._highlightNowPlaying();if(this._queueVisible)this._refreshQueueHighlight();}
   }
+  // Keep the queue panel header (artwork, title, artist) in sync with what is playing.
+  // curItem is the queue's current_item when known; the player state fills any gaps, so the
+  // header still gets artwork if the player has no picture at the moment the panel opens.
+  _updateQueueHeader(curItem) {
+    const root=this.shadowRoot, titleEl=root.getElementById('qTitle'), subEl=root.getElementById('qSub'), artEl=root.querySelector('.queue-art');
+    if(!titleEl) return;
+    const a=this._hass?.states[this._selectedPlayer]?.attributes||{};
+    const media=curItem?.media_item||curItem||null;
+    const title=curItem?.name||media?.name||a.media_title||'Queue';
+    const artist=this._artistName(media)||a.media_artist||'';
+    const art=this._artUrl(curItem)||this._artUrl(media)||this._imageUrl(a.entity_picture_local||a.entity_picture);
+    titleEl.textContent=title;
+    if(subEl) subEl.textContent=artist;
+    if(artEl){
+      if(art){ artEl.style.backgroundImage=`url("${art}")`; artEl.style.backgroundSize='cover'; artEl.style.backgroundPosition='center'; artEl.textContent=''; }
+      else { artEl.style.backgroundImage=''; artEl.textContent='\u266A\uFE0E'; }
+    }
+  }
   // Move the active/past markers in the open queue panel to match the live current item.
   async _refreshQueueHighlight() {
     const queueId=this._hass?.states[this._selectedPlayer]?.attributes?.active_queue;
@@ -2235,6 +2254,7 @@ class MABrowserCard extends HTMLElement {
     try {
       const q=await this._wsSend('player_queues/get',{queue_id:queueId});
       const id=q?.current_item?.queue_item_id; if(id==null||!this._queueVisible) return;
+      this._updateQueueHeader(q.current_item);
       const rows=[...qScroll.querySelectorAll('.queue-item')];
       const pos=rows.findIndex(r=>r.dataset.qid===String(id));
       if(pos<0){ this._hideQueue(); this._showQueue(); return; } // new track isn't in the loaded window
