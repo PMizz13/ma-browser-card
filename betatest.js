@@ -1,5 +1,5 @@
 /**
- * Music Assistant Media Hub  v3.13.1b3
+ * Music Assistant Media Hub  v3.13.1b4
  * A full-featured Music Assistant media browser and player card for Home Assistant
  * GitHub: https://github.com/PMizz13/ma-browser-card
  *
