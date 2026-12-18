@@ -1,5 +1,9 @@
 # MA Browser Card
 
+## V 3.13.1
+Fixed an issue where artists, albums and tracks weren't all being pulled correctly from some streaming services
+Fixed an issue where the now playing queue was highlighting the wrong track
+
 ## V 3.13.0
 ** Please Note Name Change**
 From this release the card will appear in the dashboard list and Marketplace as "Music Assistant Media Hub" to better reflect what the card now does. The code of the card will still display ma-browser-card in places and this is to help prevent breaking changes.
