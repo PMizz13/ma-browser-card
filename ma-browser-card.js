@@ -1,5 +1,5 @@
 /**
- * Music Assistant Media Hub  v3.13.0
+ * Music Assistant Media Hub  v3.13.1
  * A full-featured Music Assistant media browser and player card for Home Assistant
  * GitHub: https://github.com/PMizz13/ma-browser-card
  *
@@ -1614,24 +1614,59 @@ class MABrowserCard extends HTMLElement {
     this._loading();
     try {
       let albums=null;
-      // Preferred: ask MA for the artist's library albums directly (full list, no search cap).
+      // Preferred: ask MA directly (full list, no search cap). A library artist (library://artist/N)
+      // only reliably returns library items, so we also query every streaming-provider mapping of
+      // the artist (Qobuz, Spotify, ...) with in_library_only:false and merge the results.
       const parsed=this._parseUri(uri);
-      if(parsed&&await this._waitForWS()){
-        try {
-          // in_library_only:false = also include albums from configured providers (Spotify etc.), like the native MA UI.
-          const r=await this._wsSend('music/artists/artist_albums',{item_id:parsed.item_id,provider_instance_id_or_domain:parsed.provider,in_library_only:false});
-          albums=Array.isArray(r)?r:(r?.items??[]);
-          // Drop exact duplicates (same URI) in case MA returns an album via more than one mapping.
-          const seen=new Set(); albums=albums.filter(a=>{ const k=a.uri||`${a.name}|${a.version||''}|${a.year||''}`; if(seen.has(k)) return false; seen.add(k); return true; });
-        } catch(e) { console.warn('[MA Card] artist_albums failed, falling back to search:',e.message); }
-      }
-      // Tracks too, including provider (non-library) ones. Optional: a failure here must not break the page.
       let artistTracks=[];
       if(parsed&&await this._waitForWS()){
+        const refs=await this._artistProviderRefs(parsed);
+        const call=async(cmd,ref)=>{
+          try {
+            const r=await this._wsSend(cmd,{item_id:ref.item_id,provider_instance_id_or_domain:ref.provider,in_library_only:false});
+            return Array.isArray(r)?r:(r?.items??[]);
+          } catch(e) { console.warn(`[MA Card] ${cmd} failed for ${ref.provider}:`,e.message); return null; }
+        };
+        const [albumSets,trackSets]=await Promise.all([
+          Promise.all(refs.map(r=>call('music/artists/artist_albums',r))),
+          Promise.all(refs.map(r=>call('music/artists/artist_tracks',r)))
+        ]);
+        const okAlbums=albumSets.filter(Boolean);
+        if(okAlbums.length){
+          // Library copies come first, so they win when the same album also exists on a provider.
+          const seen=new Set(), seenName=new Set();
+          albums=[];
+          for(const a of okAlbums.flat()){
+            const nk=`${String(a.name||'').toLowerCase()}|${String(a.version||'').toLowerCase()}|${a.year||''}`;
+            if((a.uri&&seen.has(a.uri))||seenName.has(nk)) continue;
+            if(a.uri) seen.add(a.uri); seenName.add(nk); albums.push(a);
+          }
+        }
+        {
+          const seen=new Set(), seenName=new Set(), out=[];
+          for(const t of trackSets.filter(Boolean).flat()){
+            const nk=`${String(t.name||'').toLowerCase()}|${String(t.version||'').toLowerCase()}|${String(t.album?.name||'').toLowerCase()}`;
+            if((t.uri&&seen.has(t.uri))||seenName.has(nk)) continue;
+            if(t.uri) seen.add(t.uri); seenName.add(nk); out.push(t);
+          }
+          artistTracks=out.slice(0,50);
+        }
+      }
+      // Some providers (e.g. Qobuz) expose no artist track list to MA, so artist_tracks can come back
+      // nearly empty. Top up from a provider-wide search, keeping only tracks by this artist.
+      if(artistTracks.length<50){
         try {
-          const tr=await this._wsSend('music/artists/artist_tracks',{item_id:parsed.item_id,provider_instance_id_or_domain:parsed.provider,in_library_only:false});
-          artistTracks=(Array.isArray(tr)?tr:(tr?.items??[])).slice(0,50);
-        } catch(e) { console.warn('[MA Card] artist_tracks failed:',e.message); }
+          const res=await this._search(artistName,50,false);
+          const want=String(artistName).trim().toLowerCase();
+          const byArtist=(res.tracks??[]).filter(t=>(t.artists||[]).some(a=>String(a.name||'').trim().toLowerCase()===want));
+          const seen=new Set(artistTracks.map(t=>t.uri)), seenName=new Set(artistTracks.map(t=>`${String(t.name||'').toLowerCase()}|${String(t.version||'').toLowerCase()}|${String(t.album?.name||'').toLowerCase()}`));
+          for(const t of byArtist){
+            const nk=`${String(t.name||'').toLowerCase()}|${String(t.version||'').toLowerCase()}|${String(t.album?.name||'').toLowerCase()}`;
+            if((t.uri&&seen.has(t.uri))||seenName.has(nk)) continue;
+            if(t.uri) seen.add(t.uri); seenName.add(nk); artistTracks.push(t);
+          }
+          artistTracks=artistTracks.slice(0,50);
+        } catch(e) { console.warn('[MA Card] artist track search top-up failed:',e.message); }
       }
       // Fallback (no ma_token / lookup failed): search across providers, with a much larger limit.
       if(!albums){
@@ -1645,6 +1680,22 @@ class MABrowserCard extends HTMLElement {
       this._hydrateImages(); this._attachClickHandler();
       if(albums.length) this._mountLazy({items:albums,render:a=>this._albumCardHtml(a)});
     } catch(e){this._err(e,()=>this._renderArtistDetail(artistName,artUrl,uri));}
+  }
+  // The artist itself plus every streaming-provider mapping it has, as {item_id, provider} pairs.
+  // A library artist only carries library data in its own URI; the provider mappings are what
+  // let us reach the rest of the catalogue (e.g. Qobuz) without the artist being in the library.
+  async _artistProviderRefs(parsed) {
+    const refs=[{item_id:parsed.item_id,provider:parsed.provider}];
+    try {
+      const artist=await this._wsSend('music/artists/get_artist',{item_id:parsed.item_id,provider_instance_id_or_domain:parsed.provider});
+      for(const m of (artist?.provider_mappings||[])){
+        const prov=m.provider_instance||m.provider_domain;
+        if(!prov||!m.item_id||prov==='library'||m.provider_domain==='library') continue;
+        if(refs.some(r=>r.provider===prov&&String(r.item_id)===String(m.item_id))) continue;
+        refs.push({item_id:m.item_id,provider:prov});
+      }
+    } catch(e) { console.warn('[MA Card] get_artist for provider mappings failed:',e.message); }
+    return refs;
   }
   // Album order on an artist page (config: artist_album_sort). MA returns these in no
   // particular order, so this can sort them; 'off' (the default) keeps MA's order untouched.
@@ -1852,7 +1903,7 @@ class MABrowserCard extends HTMLElement {
     const artUrl=this._artUrl(item);
     const ph=this._placeholder('track');
     const artAttrs=artUrl?`data-img="${this._esc(artUrl)}" data-placeholder-type="track"`:'';
-    const artist=this._artistName(item),meta=inAlbum?artist:[artist,item.album?.name].filter(Boolean).join(' &middot; ');
+    const artist=this._artistName(item),meta=inAlbum?artist:[artist,item.album?.name].filter(Boolean).join(' \u00b7 ');
     const uri=item.uri||'',name=item.name||'';
     return `<div class="track-row" data-uri="${this._esc(uri)}" data-type="track" data-name="${this._esc(name)}"${noFav?' data-nofav="1"':this._favAttr(item)}>
       <div class="tr-num">${num}</div><div class="tr-art" ${artAttrs}>${ph}</div>
@@ -2055,13 +2106,19 @@ class MABrowserCard extends HTMLElement {
       const subEl=panel.querySelector('#qSub'); if(subEl)subEl.textContent=`${artist?artist+' \u00b7 ':''}${totalItems} tracks`;
       const qScroll=panel.querySelector('#qScroll');
       if(!queueItems?.length){qScroll.innerHTML='<div class="state-box">Queue is empty</div>';return;}
+      // Identify the playing row by its queue_item_id (reliable under shuffle / after
+      // reordering), falling back to the list position implied by current_index.
+      const currentId=queueState?.current_item?.queue_item_id;
+      let curPos=currentId?queueItems.findIndex(it=>it.queue_item_id===currentId):-1;
+      if(curPos<0) curPos=currentIndex-historyStart;
+      this._updateQueueHeader(queueState?.current_item);
       qScroll.innerHTML=queueItems.map((item,i)=>{
         const img=item.image;
         const artUrl=img?(img.proxy_id?`${this._maUrl}/imageproxy/${img.proxy_id}`:`${this._maUrl}/imageproxy?path=${encodeURIComponent(img.path)}&provider=${encodeURIComponent(img.provider)}&size=80&fmt=jpeg`):null;
         const artAttrs=artUrl?`data-img="${this._esc(artUrl)}" data-placeholder-type="track"`:'';
         const trackPh=this._placeholder('track');
-        const isActive=item.sort_index===currentIndex,isPast=item.sort_index<currentIndex;
-        return `<div class="queue-item${isActive?' active':''}${isPast?' past':''}"><div class="qi-num">${isActive?'&#x25B6;&#xFE0E;':item.sort_index||i+1}</div><div class="qi-art" ${artAttrs}>${trackPh}</div><div class="qi-info"><div class="qi-name">${this._esc(item.media_item?.name||item.name||'')}</div>${item.media_item?.artists?.[0]?.name?`<div class="qi-artist">${this._esc(item.media_item.artists[0].name)}</div>`:''}</div><div class="qi-dur">${this._fmtDur(item.duration)}</div></div>`;
+        const isActive=i===curPos,isPast=i<curPos;
+        return `<div class="queue-item${isActive?' active':''}${isPast?' past':''}" data-qid="${this._esc(String(item.queue_item_id??''))}" data-n="${historyStart+i+1}"><div class="qi-num">${isActive?'&#x25B6;&#xFE0E;':historyStart+i+1}</div><div class="qi-art" ${artAttrs}>${trackPh}</div><div class="qi-info"><div class="qi-name">${this._esc(item.media_item?.name||item.name||'')}</div>${item.media_item?.artists?.[0]?.name?`<div class="qi-artist">${this._esc(item.media_item.artists[0].name)}</div>`:''}</div><div class="qi-dur">${this._fmtDur(item.duration)}</div></div>`;
       }).join('');
       qScroll.querySelectorAll('[data-img]').forEach(el=>{
         const url=el.dataset.img,type=el.dataset.placeholderType,ph=type?this._placeholder(type):this._placeholder('track');
@@ -2075,7 +2132,7 @@ class MABrowserCard extends HTMLElement {
       qScroll.querySelectorAll('.queue-item').forEach((el, i) => {
         const item = queueItems[i];
         if (!item) return;
-        if (item.sort_index === currentIndex) { el.style.cursor = 'default'; return; }
+        if (i === curPos) { el.style.cursor = 'default'; return; }
         el.addEventListener('click', () => {
           if (jumping) return;
           jumping = true;
@@ -2169,7 +2226,45 @@ class MABrowserCard extends HTMLElement {
     const vol=state.attributes.volume_level,muted=state.attributes.is_volume_muted;
     if(vol!==undefined){const pct=Math.round(vol*100),slider=this._$('volSlider');slider.value=pct;slider.style.setProperty('--vol-pct',pct+'%');slider.style.setProperty('--vol-color',this._volColor(pct));this._$('volIcon').innerHTML=muted?'&#128263;&#xFE0E;':vol<0.3?'&#128264;&#xFE0E;':vol<0.7?'&#128265;&#xFE0E;':'&#128266;&#xFE0E;';}
     const contentId=state.attributes.media_content_id||'';
-    if(contentId!==this._nowPlayingUri){this._nowPlayingUri=contentId;this._highlightNowPlaying();}
+    if(contentId!==this._nowPlayingUri){this._nowPlayingUri=contentId;this._highlightNowPlaying();if(this._queueVisible)this._refreshQueueHighlight();}
+  }
+  // Keep the queue panel header (artwork, title, artist) in sync with what is playing.
+  // curItem is the queue's current_item when known; the player state fills any gaps, so the
+  // header still gets artwork if the player has no picture at the moment the panel opens.
+  _updateQueueHeader(curItem) {
+    const root=this.shadowRoot, titleEl=root.getElementById('qTitle'), subEl=root.getElementById('qSub'), artEl=root.querySelector('.queue-art');
+    if(!titleEl) return;
+    const a=this._hass?.states[this._selectedPlayer]?.attributes||{};
+    const media=curItem?.media_item||curItem||null;
+    const title=curItem?.name||media?.name||a.media_title||'Queue';
+    const artist=this._artistName(media)||a.media_artist||'';
+    const art=this._artUrl(curItem)||this._artUrl(media)||this._imageUrl(a.entity_picture_local||a.entity_picture);
+    titleEl.textContent=title;
+    if(subEl) subEl.textContent=artist;
+    if(artEl){
+      if(art){ artEl.style.backgroundImage=`url("${art}")`; artEl.style.backgroundSize='cover'; artEl.style.backgroundPosition='center'; artEl.textContent=''; }
+      else { artEl.style.backgroundImage=''; artEl.textContent='\u266A\uFE0E'; }
+    }
+  }
+  // Move the active/past markers in the open queue panel to match the live current item.
+  async _refreshQueueHighlight() {
+    const queueId=this._hass?.states[this._selectedPlayer]?.attributes?.active_queue;
+    const qScroll=this.shadowRoot.getElementById('qScroll');
+    if(!queueId||!qScroll||!this._wsReady) return;
+    try {
+      const q=await this._wsSend('player_queues/get',{queue_id:queueId});
+      const id=q?.current_item?.queue_item_id; if(id==null||!this._queueVisible) return;
+      this._updateQueueHeader(q.current_item);
+      const rows=[...qScroll.querySelectorAll('.queue-item')];
+      const pos=rows.findIndex(r=>r.dataset.qid===String(id));
+      if(pos<0){ this._hideQueue(); this._showQueue(); return; } // new track isn't in the loaded window
+      rows.forEach((r,i)=>{
+        r.classList.toggle('active',i===pos); r.classList.toggle('past',i<pos);
+        const num=r.querySelector('.qi-num');
+        if(num) num.textContent=i===pos?'\u25B6\uFE0E':String(rows[i].dataset.n||i+1);
+      });
+      rows[pos].scrollIntoView({block:'center',behavior:'smooth'});
+    } catch(e) {}
   }
   connectedCallback() {
     if (this._built && this._hass) {
