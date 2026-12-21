@@ -1,5 +1,14 @@
 # MA Browser Card
 
+## V 3.14.0b
+New Features
+- Artist view now has more meta data  information & you can start and endless mix
+- Context menu now includes "Go to album" & "Go to Artist" if relevant
+- Album view has more meta data information
+- Queue can now be accessed from the side bar as well as by clicking on the player
+- Queue can now be reorganized by clicking and dragging items up and down. Dragging an already played item down will create a copy of it in the queue to be played
+- You can "Save Queue as a Playlist"
+
 ## V 3.13.1
 Fixed an issue where artists, albums and tracks weren't all being pulled correctly from some streaming services
 Fixed an issue where the now playing queue was highlighting the wrong track
