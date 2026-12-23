@@ -1,5 +1,5 @@
 /**
- * Music Assistant Media Hub  v3.14.0
+ * Music Assistant Media Hub  v3.14.0b2
  * A full-featured Music Assistant media browser and player card for Home Assistant
  * GitHub: https://github.com/PMizz13/ma-browser-card
  *
@@ -460,6 +460,10 @@ const CSS = `
   .artist-btns { display:flex; gap:8px; flex-wrap:wrap; }
   .artist-radio-btn { background:var(--gold-bg); color:var(--gold); border:1px solid var(--gold-border); padding:6px 12px; border-radius:var(--r-md); font-size:calc(12px * var(--fs,1)); font-weight:500; cursor:pointer; font-family:inherit; }
   .artist-radio-btn:hover { filter:brightness(1.15); }
+  .artist-radio-btn.play-pending { background:var(--bg2); color:var(--t3); border-color:var(--border); cursor:wait; }
+  .artist-radio-btn.play-pending::before { content:''; display:inline-block; width:10px; height:10px; margin-right:6px; vertical-align:-1px; border:2px solid var(--border); border-top-color:var(--gold); border-radius:50%; animation:spin .75s linear infinite; }
+  /* Controls locked while artist radio is starting (scrolling still works) */
+  .card.play-locked button:not(.play-pending), .card.play-locked select, .card.play-locked .album-card, .card.play-locked .artist-card, .card.play-locked .track-row, .card.play-locked .np-row, .card.play-locked .pl-item, .card.play-locked .vol-icon { opacity:.45; cursor:wait; }
   .album-meta { margin-top:8px; font-size:calc(12px * var(--fs,1)); color:var(--t2); }
   .album-stats { font-size:calc(11px * var(--fs,1)); color:var(--t3); margin-bottom:8px; }
   .artist-genres { margin-top:10px; font-size:calc(11px * var(--fs,1)); color:var(--t3); text-transform:uppercase; letter-spacing:.06em; }
@@ -730,6 +734,11 @@ class MABrowserCard extends HTMLElement {
     });
     this.shadowRoot.getElementById('volIcon').addEventListener('click', () => this._toggleMute());
     this._attachClickHandler();
+    // Swallow every click in the card while it is locked (capture phase runs first)
+    if(!this._lockGuard){
+      this._lockGuard=e=>{ if(['volSlider','searchInp'].includes(e.composedPath()[0]?.id)) return; if(this._playBusy?.lock){ e.preventDefault(); e.stopImmediatePropagation(); } };
+      ['click','pointerdown'].forEach(t=>this.shadowRoot.addEventListener(t,this._lockGuard,true));
+    }
     this._boundDismissCtx = () => this._dismissCtx();
     document.addEventListener('click', this._boundDismissCtx);
     this.shadowRoot.addEventListener('click', e => { if (this._ctxMenu && !this._ctxMenu.contains(e.target)) this._dismissCtx(); });
@@ -1015,10 +1024,13 @@ class MABrowserCard extends HTMLElement {
     if(this._playersAreFallback){this._toast('Waiting for Music Assistant players\u2026');return;}
     // One play request at a time: casting can take seconds, and extra taps used to queue
     // more play_media calls that all fired later (and couldn't be cancelled).
-    if(!this._playBegin(uri)) return;
+    // Artist radio takes longer to build, so it also locks the rest of the card until done.
+    const lock=enqueue==='radio';
+    const token=this._playBegin(uri,lock?30000:20000,lock);
+    if(!token) return;
     try { await this._playMediaSend(uri,mediaType,enqueue); }
     catch(e) { console.warn('[MA Card] play failed:',e); this._toast(`Couldn\u2019t start playback: ${e?.message||e}`); }
-    finally { this._playEnd(); }
+    finally { this._playEnd(token); }
   }
   async _playMediaSend(uri, mediaType, enqueue) {
     const isShuffle    = enqueue === 'shuffle';
@@ -1045,25 +1057,40 @@ class MABrowserCard extends HTMLElement {
   // While a play request is in flight (e.g. a Cast group connecting) further play requests are
   // dropped, and the tapped tile shows a pending state straight away. A watchdog releases the
   // guard if a call never resolves, so a tile can't get stuck.
-  _playBegin(key, maxMs=20000) {
+  // Returns a token to pass to _playEnd (null if another request is already running), so a
+  // late reply from a timed-out request can't release a newer one.
+  _playBegin(key, maxMs=20000, lock=false) {
     if(this._playBusy){
       if(key!==this._playBusy.key) this._toast('Still starting playback\u2026');
-      return false;
+      return null;
     }
-    this._playBusy={key,timer:setTimeout(()=>this._playEnd(),maxMs)};
+    const busy={key,lock};
+    busy.timer=setTimeout(()=>{
+      this._playEnd(busy);
+      if(lock) this._toast('Artist radio is taking a while. Controls unlocked.');
+    },maxMs);
+    this._playBusy=busy;
     this._applyPending();
-    return true;
+    return busy;
   }
-  _playEnd() {
-    if(!this._playBusy) return;
+  _playEnd(token) {
+    if(!this._playBusy||this._playBusy!==token) return;
     clearTimeout(this._playBusy.timer); this._playBusy=null;
     this._applyPending();
   }
   _applyPending() {
-    const key=this._playBusy?.key;
+    const key=this._playBusy?.key, lock=!!this._playBusy?.lock;
     this._scroll()?.querySelectorAll('.album-card,.artist-card,.track-row').forEach(el=>{
       el.classList.toggle('play-pending',!!key&&el.dataset.uri===key);
     });
+    this._scroll()?.querySelectorAll('.artist-radio-btn').forEach(el=>{
+      const on=lock&&el.dataset.uri===key;
+      el.classList.toggle('play-pending',on);
+      el.disabled=on;
+      el.innerHTML=on?'Starting radio\u2026':'&#x221E;&#xFE0E; Artist radio';
+    });
+    this.shadowRoot.querySelector('.card')?.classList.toggle('play-locked',lock);
+    const sel=this._$('playerSel'); if(sel) sel.disabled=lock;
   }
 
   // ── MA WEBSOCKET ──────────────────────────────────────────────
@@ -1882,11 +1909,12 @@ class MABrowserCard extends HTMLElement {
     if(!items.length||!this._selectedPlayer){if(!this._selectedPlayer)alert('Select a player first');return;}
     // Same guard as _playMedia: don't fire music_assistant.play_media at a non-MA fallback player.
     if(this._playersAreFallback){this._toast('Waiting for Music Assistant players\u2026');return;}
-    if(!this._playBegin('__play_all__',120000)) return;
+    const token=this._playBegin('__play_all__',120000);
+    if(!token) return;
     this._toast('Starting playback\u2026');
     try { await this._playAllSend(items,shuffle); }
     catch(e) { console.warn('[MA Card] play all failed:',e); this._toast(`Couldn\u2019t start playback: ${e?.message||e}`); }
-    finally { this._playEnd(); }
+    finally { this._playEnd(token); }
   }
   async _playAllSend(items,shuffle) {
     // Clear the existing queue first (same as "Play now" / "Shuffle now"), otherwise the new
@@ -2124,7 +2152,7 @@ class MABrowserCard extends HTMLElement {
       })();
       return;
     }
-    const radioEl=e.target.closest('[data-action="artist-radio"]'); if(radioEl){this._toast('Starting artist radio\u2026'); this._playMedia(radioEl.dataset.uri,'artist','radio'); return;}
+    const radioEl=e.target.closest('[data-action="artist-radio"]'); if(radioEl){this._playMedia(radioEl.dataset.uri,'artist','radio'); return;}
     const backEl=e.target.closest('[data-action="back"]'); if(backEl){this._goBack();return;}
   }
   _handleCtx(e) {
@@ -2140,6 +2168,7 @@ class MABrowserCard extends HTMLElement {
   }
   _showCtxMenu(x,y,uri,type,name,artist,artUrl,ds={}) {
     this._dismissCtx();
+    if(this._playBusy?.lock) return;
     const menu=document.createElement('div'); menu.className='ctx-menu';
     const browseLabel=type==='artist'?'Browse albums':type==='podcast'?'Browse episodes':'Browse tracks';
     const browseItem=(type==='album'||type==='playlist'||type==='artist'||type==='podcast')
