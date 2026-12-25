@@ -1,5 +1,5 @@
 /**
- * Music Assistant Media Hub  v3.14.0b2
+ * Music Assistant Media Hub  v3.14.0b3
  * A full-featured Music Assistant media browser and player card for Home Assistant
  * GitHub: https://github.com/PMizz13/ma-browser-card
  *
@@ -68,6 +68,10 @@
  *   # Optional content types (off by default)
  *   show_podcasts: false
  *   show_audiobooks: false
+ *
+ *   # Radio: true (default) shows only favourited stations on the home page and Radio tab.
+ *   # Set false to show every station in your MA library instead.
+ *   radio_favourites_only: true
  *
  *   # Home screen sections (0 = hide)
  *   home_sections:
@@ -460,10 +464,6 @@ const CSS = `
   .artist-btns { display:flex; gap:8px; flex-wrap:wrap; }
   .artist-radio-btn { background:var(--gold-bg); color:var(--gold); border:1px solid var(--gold-border); padding:6px 12px; border-radius:var(--r-md); font-size:calc(12px * var(--fs,1)); font-weight:500; cursor:pointer; font-family:inherit; }
   .artist-radio-btn:hover { filter:brightness(1.15); }
-  .artist-radio-btn.play-pending { background:var(--bg2); color:var(--t3); border-color:var(--border); cursor:wait; }
-  .artist-radio-btn.play-pending::before { content:''; display:inline-block; width:10px; height:10px; margin-right:6px; vertical-align:-1px; border:2px solid var(--border); border-top-color:var(--gold); border-radius:50%; animation:spin .75s linear infinite; }
-  /* Controls locked while artist radio is starting (scrolling still works) */
-  .card.play-locked button:not(.play-pending), .card.play-locked select, .card.play-locked .album-card, .card.play-locked .artist-card, .card.play-locked .track-row, .card.play-locked .np-row, .card.play-locked .pl-item, .card.play-locked .vol-icon { opacity:.45; cursor:wait; }
   .album-meta { margin-top:8px; font-size:calc(12px * var(--fs,1)); color:var(--t2); }
   .album-stats { font-size:calc(11px * var(--fs,1)); color:var(--t3); margin-bottom:8px; }
   .artist-genres { margin-top:10px; font-size:calc(11px * var(--fs,1)); color:var(--t3); text-transform:uppercase; letter-spacing:.06em; }
@@ -734,11 +734,6 @@ class MABrowserCard extends HTMLElement {
     });
     this.shadowRoot.getElementById('volIcon').addEventListener('click', () => this._toggleMute());
     this._attachClickHandler();
-    // Swallow every click in the card while it is locked (capture phase runs first)
-    if(!this._lockGuard){
-      this._lockGuard=e=>{ if(['volSlider','searchInp'].includes(e.composedPath()[0]?.id)) return; if(this._playBusy?.lock){ e.preventDefault(); e.stopImmediatePropagation(); } };
-      ['click','pointerdown'].forEach(t=>this.shadowRoot.addEventListener(t,this._lockGuard,true));
-    }
     this._boundDismissCtx = () => this._dismissCtx();
     document.addEventListener('click', this._boundDismissCtx);
     this.shadowRoot.addEventListener('click', e => { if (this._ctxMenu && !this._ctxMenu.contains(e.target)) this._dismissCtx(); });
@@ -922,12 +917,13 @@ class MABrowserCard extends HTMLElement {
   _favOrderBy() {
     return {alpha:'sort_name',last_played:'last_played_desc',most_played:'play_count_desc',least_played:'play_count'}[this._favSortMode()];
   }
-  async _getFavourites(mediaType, limit) {
+  _radioFavOnly() { return this._config.radio_favourites_only!==false; }
+  async _getFavourites(mediaType, limit, favOnly=true) {
     const orderBy=this._favOrderBy();
-    if(orderBy==='sort_name') return this._getLibrary(mediaType,'sort_name',limit,true);
-    try { return await this._getLibrary(mediaType,orderBy,limit,true); }
+    if(orderBy==='sort_name') return this._getLibrary(mediaType,'sort_name',limit,favOnly);
+    try { return await this._getLibrary(mediaType,orderBy,limit,favOnly); }
     catch(e) { console.warn('[MA Card] favourites sort "'+orderBy+'" failed for '+mediaType+', using A-Z:',e.message); }
-    return this._getLibrary(mediaType,'sort_name',limit,true);
+    return this._getLibrary(mediaType,'sort_name',limit,favOnly);
   }
 
   // ── LAZY LOADING ──────────────────────────────────────────────
@@ -1024,13 +1020,10 @@ class MABrowserCard extends HTMLElement {
     if(this._playersAreFallback){this._toast('Waiting for Music Assistant players\u2026');return;}
     // One play request at a time: casting can take seconds, and extra taps used to queue
     // more play_media calls that all fired later (and couldn't be cancelled).
-    // Artist radio takes longer to build, so it also locks the rest of the card until done.
-    const lock=enqueue==='radio';
-    const token=this._playBegin(uri,lock?30000:20000,lock);
-    if(!token) return;
+    if(!this._playBegin(uri)) return;
     try { await this._playMediaSend(uri,mediaType,enqueue); }
     catch(e) { console.warn('[MA Card] play failed:',e); this._toast(`Couldn\u2019t start playback: ${e?.message||e}`); }
-    finally { this._playEnd(token); }
+    finally { this._playEnd(); }
   }
   async _playMediaSend(uri, mediaType, enqueue) {
     const isShuffle    = enqueue === 'shuffle';
@@ -1057,40 +1050,25 @@ class MABrowserCard extends HTMLElement {
   // While a play request is in flight (e.g. a Cast group connecting) further play requests are
   // dropped, and the tapped tile shows a pending state straight away. A watchdog releases the
   // guard if a call never resolves, so a tile can't get stuck.
-  // Returns a token to pass to _playEnd (null if another request is already running), so a
-  // late reply from a timed-out request can't release a newer one.
-  _playBegin(key, maxMs=20000, lock=false) {
+  _playBegin(key, maxMs=20000) {
     if(this._playBusy){
       if(key!==this._playBusy.key) this._toast('Still starting playback\u2026');
-      return null;
+      return false;
     }
-    const busy={key,lock};
-    busy.timer=setTimeout(()=>{
-      this._playEnd(busy);
-      if(lock) this._toast('Artist radio is taking a while. Controls unlocked.');
-    },maxMs);
-    this._playBusy=busy;
+    this._playBusy={key,timer:setTimeout(()=>this._playEnd(),maxMs)};
     this._applyPending();
-    return busy;
+    return true;
   }
-  _playEnd(token) {
-    if(!this._playBusy||this._playBusy!==token) return;
+  _playEnd() {
+    if(!this._playBusy) return;
     clearTimeout(this._playBusy.timer); this._playBusy=null;
     this._applyPending();
   }
   _applyPending() {
-    const key=this._playBusy?.key, lock=!!this._playBusy?.lock;
+    const key=this._playBusy?.key;
     this._scroll()?.querySelectorAll('.album-card,.artist-card,.track-row').forEach(el=>{
       el.classList.toggle('play-pending',!!key&&el.dataset.uri===key);
     });
-    this._scroll()?.querySelectorAll('.artist-radio-btn').forEach(el=>{
-      const on=lock&&el.dataset.uri===key;
-      el.classList.toggle('play-pending',on);
-      el.disabled=on;
-      el.innerHTML=on?'Starting radio\u2026':'&#x221E;&#xFE0E; Artist radio';
-    });
-    this.shadowRoot.querySelector('.card')?.classList.toggle('play-locked',lock);
-    const sel=this._$('playerSel'); if(sel) sel.disabled=lock;
   }
 
   // ── MA WEBSOCKET ──────────────────────────────────────────────
@@ -1606,7 +1584,7 @@ class MABrowserCard extends HTMLElement {
         (sec.favourite_albums??0)    ? this._getFavourites('album',sec.favourite_albums)                       : Promise.resolve([]),
         (sec.favourite_artists??0)   ? this._getFavourites('artist',sec.favourite_artists)                     : Promise.resolve([]),
         (sec.favourite_tracks??0)    ? this._getFavourites('track',sec.favourite_tracks)                       : Promise.resolve([]),
-        (sec.radio??50)              ? this._getFavourites('radio',sec.radio??50)                               : Promise.resolve([]),
+        (sec.radio??50)              ? this._getFavourites('radio',sec.radio??50,this._radioFavOnly())            : Promise.resolve([]),
         (sec.recently_played??20)    ? this._fetchRecentlyPlayed(sec.recently_played??20)                    : Promise.resolve([]),
         (sec.recently_added??20)     ? this._fetchRecentlyAdded(sec.recently_added??20)                     : Promise.resolve([]),
         (sec.discover??20)           ? this._fetchLibrary('album','random',sec.discover??20)                 : Promise.resolve([]),
@@ -1903,18 +1881,17 @@ class MABrowserCard extends HTMLElement {
   async _renderPlaylists() { return this._renderLibraryList({title:'Playlists',mediaType:'playlist',wrapClass:'album-grid',cardFn:a=>this._albumCardHtml(a,'playlist'),retry:()=>this._renderPlaylists()}); }
   async _renderPodcasts() { return this._renderLibraryList({title:'Podcasts',mediaType:'podcast',wrapClass:'album-grid',cardFn:a=>this._albumCardHtml(a,'podcast'),retry:()=>this._renderPodcasts()}); }
   async _renderAudiobooks() { return this._renderLibraryList({title:'Audiobooks',mediaType:'audiobook',wrapClass:'album-grid',cardFn:a=>this._albumCardHtml(a,'audiobook'),retry:()=>this._renderAudiobooks()}); }
-  async _renderRadio() { return this._renderLibraryList({title:'Radio Stations',mediaType:'radio',wrapClass:'radio-grid',cardFn:a=>this._radioCardHtml(a),favoritesOnly:true,orderBy:this._favOrderBy(),retry:()=>this._renderRadio()}); }
+  async _renderRadio() { return this._renderLibraryList({title:'Radio Stations',mediaType:'radio',wrapClass:'radio-grid',cardFn:a=>this._radioCardHtml(a),favoritesOnly:this._radioFavOnly(),orderBy:this._favOrderBy(),retry:()=>this._renderRadio()}); }
 
   async _playAll(items,shuffle) {
     if(!items.length||!this._selectedPlayer){if(!this._selectedPlayer)alert('Select a player first');return;}
     // Same guard as _playMedia: don't fire music_assistant.play_media at a non-MA fallback player.
     if(this._playersAreFallback){this._toast('Waiting for Music Assistant players\u2026');return;}
-    const token=this._playBegin('__play_all__',120000);
-    if(!token) return;
+    if(!this._playBegin('__play_all__',120000)) return;
     this._toast('Starting playback\u2026');
     try { await this._playAllSend(items,shuffle); }
     catch(e) { console.warn('[MA Card] play all failed:',e); this._toast(`Couldn\u2019t start playback: ${e?.message||e}`); }
-    finally { this._playEnd(token); }
+    finally { this._playEnd(); }
   }
   async _playAllSend(items,shuffle) {
     // Clear the existing queue first (same as "Play now" / "Shuffle now"), otherwise the new
@@ -2152,7 +2129,7 @@ class MABrowserCard extends HTMLElement {
       })();
       return;
     }
-    const radioEl=e.target.closest('[data-action="artist-radio"]'); if(radioEl){this._playMedia(radioEl.dataset.uri,'artist','radio'); return;}
+    const radioEl=e.target.closest('[data-action="artist-radio"]'); if(radioEl){this._toast('Starting artist radio\u2026'); this._playMedia(radioEl.dataset.uri,'artist','radio'); return;}
     const backEl=e.target.closest('[data-action="back"]'); if(backEl){this._goBack();return;}
   }
   _handleCtx(e) {
@@ -2168,7 +2145,6 @@ class MABrowserCard extends HTMLElement {
   }
   _showCtxMenu(x,y,uri,type,name,artist,artUrl,ds={}) {
     this._dismissCtx();
-    if(this._playBusy?.lock) return;
     const menu=document.createElement('div'); menu.className='ctx-menu';
     const browseLabel=type==='artist'?'Browse albums':type==='podcast'?'Browse episodes':'Browse tracks';
     const browseItem=(type==='album'||type==='playlist'||type==='artist'||type==='podcast')
@@ -2803,7 +2779,7 @@ class MABrowserCardEditor extends HTMLElement {
     const c=this._config,sec=c.home_sections||{};
     const sp=this._v('sidebar_position','left'),pp=this._v('player_position','bottom');
     const th=this._v('theme','auto'),ca=this._v('click_action','play'),st=this._v('show_title',true);
-    const spc=this._v('show_podcasts',false),sab=this._v('show_audiobooks',false);
+    const spc=this._v('show_podcasts',false),sab=this._v('show_audiobooks',false),rfo=this._v('radio_favourites_only',true)!==false;
     const mpOpts=Object.keys(this._hass?.states||{}).filter(e=>e.startsWith('media_player.')).sort()
       .map(e=>({value:e,label:(this._hass.states[e].attributes.friendly_name||e)+' ('+e+')'}));
     if(c.default_player&&!mpOpts.some(o=>o.value===c.default_player)) mpOpts.push({value:c.default_player,label:c.default_player});
@@ -2848,6 +2824,7 @@ class MABrowserCardEditor extends HTMLElement {
       +this._selectField('favourites_sort','Favourites sort order',[{value:'alpha',label:'Alphabetical (A-Z, default)'},{value:'last_played',label:'Last played'},{value:'most_played',label:'Most played'},{value:'least_played',label:'Least played'}],this._v('favourites_sort','alpha'),'Order of favourite playlists, albums, artists, tracks and radio. Play counts are as recorded by Music Assistant; items with no plays are still shown')
       +'<div class="section-title">Content Types</div>'
       +'<div class="toggle-row"><div><div class="toggle-label">Show Podcasts</div><div class="toggle-hint">Adds a Podcasts section to the sidebar and search</div></div><label class="toggle-switch"><input type="checkbox" id="show_podcasts"'+(spc?' checked':'')+' /><span class="toggle-track"></span></label></div>'
+      +'<div class="toggle-row"><div><div class="toggle-label">Radio: favourites only</div><div class="toggle-hint">Off shows every station in your MA library on the home page and Radio tab</div></div><label class="toggle-switch"><input type="checkbox" id="radio_favourites_only"'+(rfo?' checked':'')+' /><span class="toggle-track"></span></label></div>'
       +'<div class="toggle-row"><div><div class="toggle-label">Show Audiobooks</div><div class="toggle-hint">Adds an Audiobooks section to the sidebar and search</div></div><label class="toggle-switch"><input type="checkbox" id="show_audiobooks"'+(sab?' checked':'')+' /><span class="toggle-track"></span></label></div>'
       +'<div class="section-title">Search Results Order</div>'
       +'<div class="hint" style="margin-bottom:10px;font-size:12px">Order sections appear in on the search results screen</div>'
@@ -3004,6 +2981,7 @@ class MABrowserCardEditor extends HTMLElement {
     const showTitle=sr.getElementById('show_title');if(showTitle)showTitle.addEventListener('change',()=>self._set('show_title',showTitle.checked));
     const showPodcasts=sr.getElementById('show_podcasts');if(showPodcasts)showPodcasts.addEventListener('change',()=>self._set('show_podcasts',showPodcasts.checked));
     ['auto_follow','use_app_area','show_all_playing_players'].forEach(id=>{const el=sr.getElementById(id);if(el)el.addEventListener('change',()=>self._set(id,el.checked));});
+    const radioFav=sr.getElementById('radio_favourites_only');if(radioFav)radioFav.addEventListener('change',()=>self._set('radio_favourites_only',radioFav.checked));
     const showAudiobooks=sr.getElementById('show_audiobooks');if(showAudiobooks)showAudiobooks.addEventListener('change',()=>self._set('show_audiobooks',showAudiobooks.checked));
     ['height','sidebar_width','tile_size','font_size','manual_hold_minutes'].forEach(id=>{
       const slider=sr.getElementById(id),numBox=sr.getElementById(id+'_num');if(!slider||!numBox)return;
