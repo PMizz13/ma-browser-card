@@ -1,5 +1,5 @@
 /**
- * Music Assistant Media Hub  v3.14.0b3
+ * Music Assistant Media Hub  v3.14.0b4
  * A full-featured Music Assistant media browser and player card for Home Assistant
  * GitHub: https://github.com/PMizz13/ma-browser-card
  *
@@ -72,6 +72,10 @@
  *   # Radio: true (default) shows only favourited stations on the home page and Radio tab.
  *   # Set false to show every station in your MA library instead.
  *   radio_favourites_only: true
+ *
+ *   # Optional: Music Assistant username whose favourites/library the HA get_library action
+ *   # should use (MA keeps favourites per user). Leave out to use the integration's default user.
+ *   ma_username: yourname
  *
  *   # Home screen sections (0 = hide)
  *   home_sections:
@@ -297,7 +301,7 @@ const CSS = `
   .nav-btn.active { background:var(--gold-bg); color:var(--gold); border-color:var(--gold-border); font-weight:500; }
   .nav-ico { width:16px; text-align:center; font-size:calc(14px * var(--fs,1)); flex-shrink:0; }
   /* PLAYER BAR */
-  .player-bar { padding:11px; border-top:1px solid var(--border); background:var(--bg-player); }
+  .player-bar { min-width:0; max-width:100%; box-sizing:border-box; padding:11px; border-top:1px solid var(--border); background:var(--bg-player); }
   .np-row { display:flex; align-items:center; gap:8px; margin-bottom:9px; cursor:pointer; }
   .np-art { width:38px; height:38px; border-radius:var(--r-sm); background:var(--bg3); flex-shrink:0; overflow:hidden; display:flex; align-items:center; justify-content:center; font-size:calc(18px * var(--fs,1)); transition:opacity .14s; }
   .np-art:hover { opacity:.8; }
@@ -316,9 +320,9 @@ const CSS = `
   .ps-label { font-size:calc(10px * var(--fs,1)); color:var(--t3); margin-bottom:4px; }
   .player-sel { width:100%; background:var(--bg2); border:1px solid var(--border); color:var(--t1); font-size:calc(11px * var(--fs,1)); padding:5px 7px; border-radius:var(--r-md); outline:none; cursor:pointer; font-family:inherit; }
   .player-sel:focus { border-color:var(--gold); }
-  .vol-row { display:flex; align-items:center; gap:7px; margin-top:8px; }
+  .vol-row { display:flex; align-items:center; gap:7px; margin-top:8px; min-width:0; max-width:100%; box-sizing:border-box; }
   .vol-icon { font-size:calc(12px * var(--fs,1)); color:var(--t3); flex-shrink:0; cursor:pointer; width:20px; text-align:center; display:inline-block; }
-  .vol-slider { flex:1; -webkit-appearance:none; appearance:none; height:3px; border-radius:2px; outline:none; cursor:pointer; background:linear-gradient(to right,var(--gold) 0%,var(--gold) var(--vol-pct,50%),var(--bg3) var(--vol-pct,50%),var(--bg3) 100%); }
+  .vol-slider { flex:1 1 0; min-width:0; width:100%; margin:0; -webkit-appearance:none; appearance:none; height:3px; border-radius:2px; outline:none; cursor:pointer; background:linear-gradient(to right,var(--gold) 0%,var(--gold) var(--vol-pct,50%),var(--bg3) var(--vol-pct,50%),var(--bg3) 100%); }
   .vol-slider::-webkit-slider-thumb { -webkit-appearance:none; width:13px; height:13px; border-radius:50%; background:var(--gold); cursor:pointer; }
   .vol-slider::-moz-range-thumb { width:13px; height:13px; border:none; border-radius:50%; background:var(--gold); cursor:pointer; }
   /* PLAYING STRIP */
@@ -408,6 +412,8 @@ const CSS = `
   .ctx-item:hover { background:var(--bg3); }
   .ctx-ico { font-size:calc(14px * var(--fs,1)); width:18px; text-align:center; }
   /* TOAST */
+  .vol-toast { position:absolute; left:50%; bottom:76px; transform:translateX(-50%); min-width:64px; text-align:center; background:var(--bg3); color:var(--t1); border:1px solid var(--gold-border); padding:6px 16px; border-radius:var(--r-md); font-size:calc(16px * var(--fs,1)); font-weight:600; font-variant-numeric:tabular-nums; z-index:1000; box-shadow:0 4px 16px rgba(0,0,0,.5); pointer-events:none; opacity:0; transition:opacity .15s; }
+  .vol-toast.show { opacity:1; }
   .toast { position:absolute; left:50%; bottom:70px; transform:translateX(-50%); background:var(--bg3); color:var(--t1); border:1px solid var(--gold-border); padding:8px 14px; border-radius:var(--r-md); font-size:calc(12px * var(--fs,1)); z-index:1000; box-shadow:0 4px 16px rgba(0,0,0,.5); max-width:80%; text-align:center; pointer-events:none; }
   /* QUEUE PANEL */
   .queue-panel { position:absolute; inset:0; background:var(--bg-sidebar); display:flex; flex-direction:column; z-index:10; animation:slideUp .2s ease; }
@@ -731,7 +737,14 @@ class MABrowserCard extends HTMLElement {
       const v = pct / 100;
       this.shadowRoot.getElementById('volIcon').innerHTML = v === 0 ? '&#128263;&#xFE0E;' : v < 0.3 ? '&#128264;&#xFE0E;' : v < 0.7 ? '&#128265;&#xFE0E;' : '&#128266;&#xFE0E;';
       this._setVolume(v);
+      this._showVolToast(+pct);
     });
+    // keep the % toast up while the slider is held, hide it shortly after release
+    volEl.addEventListener('pointerdown', () => { this._volHeld = true; this._showVolToast(+volEl.value); });
+    const volRelease = () => { this._volHeld = false; this._hideVolToastSoon(600); };
+    volEl.addEventListener('pointerup', volRelease);
+    volEl.addEventListener('pointercancel', volRelease);
+    volEl.addEventListener('change', volRelease);
     this.shadowRoot.getElementById('volIcon').addEventListener('click', () => this._toggleMute());
     this._attachClickHandler();
     this._boundDismissCtx = () => this._dismissCtx();
@@ -883,7 +896,7 @@ class MABrowserCard extends HTMLElement {
   }
 
   async _callService(service, data) {
-    return this._hass.connection.sendMessagePromise({ type:'call_service', domain:'music_assistant', service, service_data:{ config_entry_id:this._config.config_entry_id, ...data }, return_response:true });
+    return this._hass.connection.sendMessagePromise({ type:'call_service', domain:'music_assistant', service, service_data:{ config_entry_id:this._config.config_entry_id, ...(service==='get_library'&&this._config.ma_username?{username:this._config.ma_username}:{}), ...data }, return_response:true });
   }
   async _fetchLibrary(mediaType, orderBy, limit, favoritesOnly=false) {
     const data={media_type:mediaType,order_by:orderBy,limit}; if(favoritesOnly) data.favorite=true;
@@ -2549,6 +2562,19 @@ class MABrowserCard extends HTMLElement {
   _playerCmd(cmd){if(!this._selectedPlayer)return;this._hass.callService('media_player',cmd==='previous'?'media_previous_track':'media_next_track',{entity_id:this._selectedPlayer});}
   _toggleShuffle(){if(!this._selectedPlayer)return;const cur=this._hass.states[this._selectedPlayer]?.attributes.shuffle;this._hass.callService('media_player','shuffle_set',{entity_id:this._selectedPlayer,shuffle:!cur});}
   _toggleRepeat(){if(!this._selectedPlayer)return;const modes=['off','one','all'],cur=this._hass.states[this._selectedPlayer]?.attributes.repeat||'off';this._hass.callService('media_player','repeat_set',{entity_id:this._selectedPlayer,repeat:modes[(modes.indexOf(cur)+1)%modes.length]});}
+  // Small "NN%" pop-up shown while the volume slider is being moved
+  _showVolToast(pct) {
+    const card=this.shadowRoot.querySelector('.card'); if(!card) return;
+    let t=this._volToastEl;
+    if(!t||!t.isConnected){ t=document.createElement('div'); t.className='vol-toast'; card.appendChild(t); this._volToastEl=t; }
+    t.textContent=`${pct}%`;
+    t.classList.add('show');
+    this._hideVolToastSoon(this._volHeld?4000:1000);
+  }
+  _hideVolToastSoon(ms) {
+    clearTimeout(this._volToastTimer);
+    this._volToastTimer=setTimeout(()=>{ if(this._volHeld) return this._hideVolToastSoon(1000); this._volToastEl?.classList.remove('show'); },ms);
+  }
   _setVolume(level){if(!this._selectedPlayer)return;this._hass.callService('media_player','volume_set',{entity_id:this._selectedPlayer,volume_level:Math.round(level*100)/100});}
   _toggleMute(){if(!this._selectedPlayer)return;const muted=this._hass.states[this._selectedPlayer]?.attributes.is_volume_muted;this._hass.callService('media_player','volume_mute',{entity_id:this._selectedPlayer,is_volume_muted:!muted});}
   _volColor(pct) {
@@ -3042,3 +3068,5 @@ class MABrowserCardEditor extends HTMLElement {
 }
 
 customElements.define('ma-browser-card-editor', MABrowserCardEditor);
+
+console.info('%c Music Assistant Media Hub %c v3.14.1 ','background:#c9a84c;color:#000;font-weight:700;padding:2px 4px;border-radius:3px 0 0 3px','background:#333;color:#fff;padding:2px 4px;border-radius:0 3px 3px 0');
