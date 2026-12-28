@@ -1,5 +1,33 @@
 # MA Browser Card
 
+##V 3.14.0
+
+This is a big one with lots of new features and bug fixes. Thanks to people have been helping test the fixes.
+
+*New features*
+
+Queue
+- The queue can now be viewed from a tab on the sidebar
+- Save queue as playlist
+- Drag to reorder
+
+- New long press/right click menu options for go to artist or album
+- Artist and album pages now have more detail
+- Start an endless artist mix from the artist page
+
+- Volume % now shows when adjusting the slider
+
+
+*Fixed*
+- Fixed an issue where favourite radio stations weren't showing correctly. Please enter your user name in the new config option OR toggle the radio favourites option to display all in the library.
+- Fixed an issue where artists, albums and tracks weren't all being pulled correctly from some streaming services
+- Fixed an issue where the now playing queue was highlighting the wrong track
+
+* Please note the new config options *
+radio_favourites_only (default true): set false to show every library radio station on the home page and Radio tab
+ma_username: for setups where Music Assistant favourites are per user and the integration's default user doesn't have them
+
+
 ## V 3.14.0b
 New Features
 - Artist view now has more meta data  information & you can start and endless mix
