@@ -1,6 +1,6 @@
 # MA Browser Card
 
-##V 3.14.0
+## V 3.14.0
 
 This is a big one with lots of new features and bug fixes. Thanks to people have been helping test the fixes.
 
@@ -24,8 +24,8 @@ Queue
 - Fixed an issue where the now playing queue was highlighting the wrong track
 
 * Please note the new config options *
-radio_favourites_only (default true): set false to show every library radio station on the home page and Radio tab
-ma_username: for setups where Music Assistant favourites are per user and the integration's default user doesn't have them
+- radio_favourites_only (default true): set false to show every library radio station on the home page and Radio tab
+- ma_username: for setups where Music Assistant favourites are per user and the integration's default user doesn't have them
 
 
 ## V 3.14.0b
