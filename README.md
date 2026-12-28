@@ -17,13 +17,13 @@ A Music Assistant browser card for Home Assistant. Browse your music library - a
 
 ## Features
 
-- Browse up to 500 albums, artists, tracks, playlists and radio stations
+- Browse albums, artists, tracks, playlists and radio stations
 - Global search across your entire library from any view
 - Favourited radio stations from Music Assistant
 - Recently played, recently added and discover sections on the home screen (MA token required)
-- Click any album or track to play immediately
-- Right-click for Play now / Shuffle play / Play next / Add to queue
-- Full queue view with artwork - click the now-playing artwork to open (MA token required)
+- Click any album or track to play immediately or set it to browse on a click
+- Right-click for Play now / Shuffle play / Play next / Add to queue / Browse Artist / Browse Album
+- Full queue view with artwork (MA token required) - click and drag tracks to change the order and save the queue as a playlist
 - Shuffle and repeat controls
 - Volume slider
 - Album art with loaded as needed - no performance impact on large libraries
@@ -31,7 +31,6 @@ A Music Assistant browser card for Home Assistant. Browse your music library - a
 - Adjustable sidebar size and layout
 - Fits to your theme
 - Party mode for queueing up tracks
-- Have your favourite playlists, albums, tracks and/or artists on the home screen
 - New queue management options (Clear the queue, add to the queue or replace it)
 - Fully customizable colour scheme
 - Customise dashboard order and search orders seperately
@@ -139,6 +138,9 @@ title: Music                    # Logo title text (default: Music)
 subtitle: Music Assistant       # Logo subtitle text (default: Music Assistant)
 icon: mdi:music                 # Any MDI icon for the logo (default: mdi:music)
 
+ma_username: yourname           # Optional: Music Assistant username whose favourites/library the HA get_library action. Leave out to use the integration's default user.
+radio_favourites_only: true     # Radio: true (default) shows only favourited stations on the home page and Radio tab. Set false to show every station in your MA library instead.
+
 custom_colors:                  # Optional — overrides the theme's palette (all optional)
   accent: "#e5a00d"              # Highlights, play button, active nav, progress bar
   background: "#111113"          # Outer card background
@@ -234,7 +236,9 @@ show_all_playing_players: true  # strip above the player bar listing other playi
 | `players`            | No       | all     | List of `media_player` entity IDs to show in the player selector |
 | `click_action`       | No       | play    | What to do when media is clicked (play, enqueue, browse)         |
 | `show_podcasts`      | No       | false   | Adds a Podcasts section to the sidebar and search                |
-| `show_audiobooks`    | No       | false   | Adds an Audiobooks section to the sidebar and search              |
+| `show_audiobooks`    | No       | false   | Adds an Audiobooks section to the sidebar and search             |
+| `ma_username`        | No       | -       | Music Assistant username whose favourites/library the HA get_library action. Leave out to use the integration's default user |
+| `radio_favourites_only`| No     | true    | Shows only favourited stations on the home page and Radio tab. Set false to show every station in your MA library |
 |**Layout**            |          |         |                                                                  |
 | `height`             | No       | `580`   | Card height in pixels                                            |
 | `sidebar_position`   | No       | left    | Set position of sidebar (left, top)                              |
