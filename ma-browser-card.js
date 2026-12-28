@@ -1,5 +1,5 @@
 /**
- * Music Assistant Media Hub  v3.13.1
+ * Music Assistant Media Hub  v3.14.0
  * A full-featured Music Assistant media browser and player card for Home Assistant
  * GitHub: https://github.com/PMizz13/ma-browser-card
  *
@@ -22,7 +22,7 @@
  *
  *   # Recommended
  *   ma_token: eyJ...                # enables Recently Played / Recently Added,
- *                                   # Browse, Queue view (click a row to jump to
+ *                                   # Browse, Queue tab / view (click a row to jump to
  *                                   # that track) and Add/Remove favourites
  *
  *   # Layout
@@ -68,6 +68,14 @@
  *   # Optional content types (off by default)
  *   show_podcasts: false
  *   show_audiobooks: false
+ *
+ *   # Radio: true (default) shows only favourited stations on the home page and Radio tab.
+ *   # Set false to show every station in your MA library instead.
+ *   radio_favourites_only: true
+ *
+ *   # Optional: Music Assistant username whose favourites/library the HA get_library action
+ *   # should use (MA keeps favourites per user). Leave out to use the integration's default user.
+ *   ma_username: yourname
  *
  *   # Home screen sections (0 = hide)
  *   home_sections:
@@ -185,7 +193,7 @@ const CSS = `
   .card.theme-retro .retry-btn,.card.theme-retro .queue-panel,
   .card.theme-retro .queue-art,.card.theme-retro .queue-item,
   .card.theme-retro .np-art,.card.theme-retro .artist-hero,
-  .card.theme-retro .artist-detail-back,.card.theme-retro .skel-art,
+  .card.theme-retro .artist-detail-back,.card.theme-retro .artist-radio-btn,.card.theme-retro .skel-art,
   .card.theme-retro .skel-line,.card.theme-retro .spinner,
   .card.theme-retro .toast { border-radius:0!important; }
   .card.theme-retro { background:linear-gradient(160deg,#d8d4cc 0%,#c0bcb4 30%,#b8b4ac 60%,#c8c4bc 100%); }
@@ -293,7 +301,7 @@ const CSS = `
   .nav-btn.active { background:var(--gold-bg); color:var(--gold); border-color:var(--gold-border); font-weight:500; }
   .nav-ico { width:16px; text-align:center; font-size:calc(14px * var(--fs,1)); flex-shrink:0; }
   /* PLAYER BAR */
-  .player-bar { padding:11px; border-top:1px solid var(--border); background:var(--bg-player); }
+  .player-bar { min-width:0; max-width:100%; box-sizing:border-box; padding:11px; border-top:1px solid var(--border); background:var(--bg-player); }
   .np-row { display:flex; align-items:center; gap:8px; margin-bottom:9px; cursor:pointer; }
   .np-art { width:38px; height:38px; border-radius:var(--r-sm); background:var(--bg3); flex-shrink:0; overflow:hidden; display:flex; align-items:center; justify-content:center; font-size:calc(18px * var(--fs,1)); transition:opacity .14s; }
   .np-art:hover { opacity:.8; }
@@ -312,9 +320,9 @@ const CSS = `
   .ps-label { font-size:calc(10px * var(--fs,1)); color:var(--t3); margin-bottom:4px; }
   .player-sel { width:100%; background:var(--bg2); border:1px solid var(--border); color:var(--t1); font-size:calc(11px * var(--fs,1)); padding:5px 7px; border-radius:var(--r-md); outline:none; cursor:pointer; font-family:inherit; }
   .player-sel:focus { border-color:var(--gold); }
-  .vol-row { display:flex; align-items:center; gap:7px; margin-top:8px; }
+  .vol-row { display:flex; align-items:center; gap:7px; margin-top:8px; min-width:0; max-width:100%; box-sizing:border-box; }
   .vol-icon { font-size:calc(12px * var(--fs,1)); color:var(--t3); flex-shrink:0; cursor:pointer; width:20px; text-align:center; display:inline-block; }
-  .vol-slider { flex:1; -webkit-appearance:none; appearance:none; height:3px; border-radius:2px; outline:none; cursor:pointer; background:linear-gradient(to right,var(--gold) 0%,var(--gold) var(--vol-pct,50%),var(--bg3) var(--vol-pct,50%),var(--bg3) 100%); }
+  .vol-slider { flex:1 1 0; min-width:0; width:100%; margin:0; -webkit-appearance:none; appearance:none; height:3px; border-radius:2px; outline:none; cursor:pointer; background:linear-gradient(to right,var(--gold) 0%,var(--gold) var(--vol-pct,50%),var(--bg3) var(--vol-pct,50%),var(--bg3) 100%); }
   .vol-slider::-webkit-slider-thumb { -webkit-appearance:none; width:13px; height:13px; border-radius:50%; background:var(--gold); cursor:pointer; }
   .vol-slider::-moz-range-thumb { width:13px; height:13px; border:none; border-radius:50%; background:var(--gold); cursor:pointer; }
   /* PLAYING STRIP */
@@ -404,6 +412,8 @@ const CSS = `
   .ctx-item:hover { background:var(--bg3); }
   .ctx-ico { font-size:calc(14px * var(--fs,1)); width:18px; text-align:center; }
   /* TOAST */
+  .vol-toast { position:absolute; left:50%; bottom:76px; transform:translateX(-50%); min-width:64px; text-align:center; background:var(--bg3); color:var(--t1); border:1px solid var(--gold-border); padding:6px 16px; border-radius:var(--r-md); font-size:calc(16px * var(--fs,1)); font-weight:600; font-variant-numeric:tabular-nums; z-index:1000; box-shadow:0 4px 16px rgba(0,0,0,.5); pointer-events:none; opacity:0; transition:opacity .15s; }
+  .vol-toast.show { opacity:1; }
   .toast { position:absolute; left:50%; bottom:70px; transform:translateX(-50%); background:var(--bg3); color:var(--t1); border:1px solid var(--gold-border); padding:8px 14px; border-radius:var(--r-md); font-size:calc(12px * var(--fs,1)); z-index:1000; box-shadow:0 4px 16px rgba(0,0,0,.5); max-width:80%; text-align:center; pointer-events:none; }
   /* QUEUE PANEL */
   .queue-panel { position:absolute; inset:0; background:var(--bg-sidebar); display:flex; flex-direction:column; z-index:10; animation:slideUp .2s ease; }
@@ -430,6 +440,25 @@ const CSS = `
   .qi-name { font-size:calc(12px * var(--fs,1)); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .qi-artist { font-size:calc(10.5px * var(--fs,1)); color:var(--t3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .qi-dur { font-size:calc(11px * var(--fs,1)); color:var(--t3); flex-shrink:0; }
+  /* QUEUE AS A MAIN-WINDOW TAB: the page scroller does the scrolling, not the list */
+  .queue-tab .queue-header { padding:0 4px 12px; }
+  .queue-tab .queue-scroll { overflow:visible; flex:none; padding:8px 0 0; }
+  .qi-grip { align-self:stretch; width:26px; flex-shrink:0; display:flex; align-items:center; justify-content:center; cursor:grab; touch-action:none; margin-right:-4px; }
+  .qi-grip::before { content:''; width:12px; height:11px; opacity:.55; background:repeating-linear-gradient(to bottom,var(--t3) 0 2px,transparent 2px 4.5px); }
+  .qi-grip:hover::before { opacity:1; }
+  .queue-item.dragging { position:relative; z-index:5; background:var(--bg3); box-shadow:0 4px 14px rgba(0,0,0,.45); cursor:grabbing; transition:none; user-select:none; -webkit-user-select:none; }
+  .queue-item.dragging .qi-grip { cursor:grabbing; }
+  .queue-item.active .qi-grip { display:none; }
+  .queue-item.dragging.past { opacity:.9; }
+  .queue-item.drop-before { box-shadow:inset 0 2px 0 var(--gold); }
+  .queue-item.drop-after { box-shadow:inset 0 -2px 0 var(--gold); }
+  .queue-actions { display:flex; align-items:center; gap:8px; padding:0 4px 10px; border-bottom:1px solid var(--border); flex-wrap:wrap; }
+  .queue-panel .queue-actions { padding:10px 14px; }
+  .queue-actions .retry-btn { margin-top:0; }
+  .queue-actions .retry-btn.secondary { background:none; color:var(--t2); border-color:var(--border); }
+  .queue-actions .retry-btn[disabled] { opacity:.5; cursor:default; }
+  .queue-name-inp { flex:1; min-width:140px; background:var(--bg2); color:var(--t1); border:1px solid var(--border); border-radius:var(--r-md); padding:7px 10px; font-size:calc(12px * var(--fs,1)); font-family:inherit; outline:none; }
+  .queue-name-inp:focus { border-color:var(--gold-border); }
   /* ARTIST DETAIL */
   .artist-hdr { display:flex; gap:13px; margin-bottom:16px; align-items:flex-start; }
   .artist-hero { width:90px; height:90px; border-radius:50%; background:var(--bg2); flex-shrink:0; overflow:hidden; border:2px solid var(--border); display:flex; align-items:center; justify-content:center; font-size:36px; }
@@ -437,6 +466,16 @@ const CSS = `
   .artist-detail-name { font-size:calc(17px * var(--fs,1)); font-weight:600; margin-bottom:6px; }
   .artist-detail-back { background:var(--bg2); color:var(--t1); border:1px solid var(--border); padding:6px 12px; border-radius:var(--r-md); font-size:calc(12px * var(--fs,1)); cursor:pointer; font-family:inherit; transition:background .13s; }
   .artist-detail-back:hover { background:var(--bg3); }
+  .artist-info { flex:1; min-width:0; }
+  .artist-btns { display:flex; gap:8px; flex-wrap:wrap; }
+  .artist-radio-btn { background:var(--gold-bg); color:var(--gold); border:1px solid var(--gold-border); padding:6px 12px; border-radius:var(--r-md); font-size:calc(12px * var(--fs,1)); font-weight:500; cursor:pointer; font-family:inherit; }
+  .artist-radio-btn:hover { filter:brightness(1.15); }
+  .album-meta { margin-top:8px; font-size:calc(12px * var(--fs,1)); color:var(--t2); }
+  .album-stats { font-size:calc(11px * var(--fs,1)); color:var(--t3); margin-bottom:8px; }
+  .artist-genres { margin-top:10px; font-size:calc(11px * var(--fs,1)); color:var(--t3); text-transform:uppercase; letter-spacing:.06em; }
+  .artist-bio { margin-top:8px; font-size:calc(12px * var(--fs,1)); line-height:1.55; color:var(--t2); white-space:pre-line; }
+  .artist-bio.clamped { display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; overflow:hidden; }
+  .artist-bio-more { background:none; border:none; color:var(--gold); padding:4px 0 0; font-size:calc(11.5px * var(--fs,1)); cursor:pointer; font-family:inherit; }
   /* SKELETON */
   .skeleton-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(105px,1fr)); gap:11px; }
   .skel-art { width:100%; aspect-ratio:1; border-radius:var(--r-lg); background:var(--bg2); margin-bottom:6px; animation:shimmer 1.4s ease infinite; }
@@ -631,6 +670,8 @@ class MABrowserCard extends HTMLElement {
         <button class="nav-btn" data-view="playlists"><span class="nav-ico">&#x2630;&#xFE0E;</span>Playlists</button>
         ${this._config.show_podcasts?`<button class="nav-btn" data-view="podcasts"><span class="nav-ico">&#x1F399;&#xFE0E;</span>Podcasts</button>`:''}
         ${this._config.show_audiobooks?`<button class="nav-btn" data-view="audiobooks"><span class="nav-ico">&#x1F56E;&#xFE0E;</span>Audiobooks</button>`:''}
+        <div class="nav-label">Player</div>
+        <button class="nav-btn" data-view="queue"><span class="nav-ico">&#x2261;&#xFE0E;</span>Queue</button>
       </nav>`;
 
     const outerLogo    = sidebarTop ? logoHtml : '';
@@ -696,7 +737,14 @@ class MABrowserCard extends HTMLElement {
       const v = pct / 100;
       this.shadowRoot.getElementById('volIcon').innerHTML = v === 0 ? '&#128263;&#xFE0E;' : v < 0.3 ? '&#128264;&#xFE0E;' : v < 0.7 ? '&#128265;&#xFE0E;' : '&#128266;&#xFE0E;';
       this._setVolume(v);
+      this._showVolToast(+pct);
     });
+    // keep the % toast up while the slider is held, hide it shortly after release
+    volEl.addEventListener('pointerdown', () => { this._volHeld = true; this._showVolToast(+volEl.value); });
+    const volRelease = () => { this._volHeld = false; this._hideVolToastSoon(600); };
+    volEl.addEventListener('pointerup', volRelease);
+    volEl.addEventListener('pointercancel', volRelease);
+    volEl.addEventListener('change', volRelease);
     this.shadowRoot.getElementById('volIcon').addEventListener('click', () => this._toggleMute());
     this._attachClickHandler();
     this._boundDismissCtx = () => this._dismissCtx();
@@ -848,7 +896,7 @@ class MABrowserCard extends HTMLElement {
   }
 
   async _callService(service, data) {
-    return this._hass.connection.sendMessagePromise({ type:'call_service', domain:'music_assistant', service, service_data:{ config_entry_id:this._config.config_entry_id, ...data }, return_response:true });
+    return this._hass.connection.sendMessagePromise({ type:'call_service', domain:'music_assistant', service, service_data:{ config_entry_id:this._config.config_entry_id, ...(service==='get_library'&&this._config.ma_username?{username:this._config.ma_username}:{}), ...data }, return_response:true });
   }
   async _fetchLibrary(mediaType, orderBy, limit, favoritesOnly=false) {
     const data={media_type:mediaType,order_by:orderBy,limit}; if(favoritesOnly) data.favorite=true;
@@ -882,12 +930,13 @@ class MABrowserCard extends HTMLElement {
   _favOrderBy() {
     return {alpha:'sort_name',last_played:'last_played_desc',most_played:'play_count_desc',least_played:'play_count'}[this._favSortMode()];
   }
-  async _getFavourites(mediaType, limit) {
+  _radioFavOnly() { return this._config.radio_favourites_only!==false; }
+  async _getFavourites(mediaType, limit, favOnly=true) {
     const orderBy=this._favOrderBy();
-    if(orderBy==='sort_name') return this._getLibrary(mediaType,'sort_name',limit,true);
-    try { return await this._getLibrary(mediaType,orderBy,limit,true); }
+    if(orderBy==='sort_name') return this._getLibrary(mediaType,'sort_name',limit,favOnly);
+    try { return await this._getLibrary(mediaType,orderBy,limit,favOnly); }
     catch(e) { console.warn('[MA Card] favourites sort "'+orderBy+'" failed for '+mediaType+', using A-Z:',e.message); }
-    return this._getLibrary(mediaType,'sort_name',limit,true);
+    return this._getLibrary(mediaType,'sort_name',limit,favOnly);
   }
 
   // ── LAZY LOADING ──────────────────────────────────────────────
@@ -992,7 +1041,8 @@ class MABrowserCard extends HTMLElement {
   async _playMediaSend(uri, mediaType, enqueue) {
     const isShuffle    = enqueue === 'shuffle';
     const isShuffleAdd = enqueue === 'shuffle_add';
-    const isPlayNow    = enqueue === 'play' || isShuffle;
+    const isRadio      = enqueue === 'radio'; // endless mix based on the item (MA radio mode)
+    const isPlayNow    = enqueue === 'play' || isShuffle || isRadio;
     // Clear queue before "play now" / "shuffle now" via HA service —
     // works both locally and remotely (Nabu Casa), unlike the direct MA WS.
     if(isPlayNow) {
@@ -1005,7 +1055,7 @@ class MABrowserCard extends HTMLElement {
     // Preserve correct enqueue value for each action:
     // play/shuffle → 'play', next → 'next', add/shuffle_add → 'add'
     const maEnqueue = (enqueue === 'add' || isShuffleAdd) ? 'add' : enqueue === 'next' ? 'next' : 'play';
-    await this._hass.callService('music_assistant','play_media',{entity_id:this._selectedPlayer,media_id:uri,media_type:mediaType||'album',enqueue:maEnqueue});
+    await this._hass.callService('music_assistant','play_media',{entity_id:this._selectedPlayer,media_id:uri,media_type:mediaType||'album',enqueue:maEnqueue,...(isRadio?{radio_mode:true}:{})});
     this._lastNpKey='';
   }
 
@@ -1350,7 +1400,7 @@ class MABrowserCard extends HTMLElement {
     if(manual) this._manualAt = Date.now();
     if(changed) {
       this._lastNpKey = ''; this._maQueueState = null;
-      if(this._queueVisible) { this._hideQueue(); this._showQueue(); }
+      this._reloadQueue();
       this._updateNowPlaying();
     }
   }
@@ -1507,6 +1557,7 @@ class MABrowserCard extends HTMLElement {
       case 'albums':return this._renderAlbums(); case 'artists':return this._renderArtists();
       case 'tracks':return this._renderTracks(); case 'playlists':return this._renderPlaylists();
       case 'podcasts':return this._renderPodcasts(); case 'audiobooks':return this._renderAudiobooks();
+      case 'queue':return this._renderQueue();
     }
   }
 
@@ -1546,7 +1597,7 @@ class MABrowserCard extends HTMLElement {
         (sec.favourite_albums??0)    ? this._getFavourites('album',sec.favourite_albums)                       : Promise.resolve([]),
         (sec.favourite_artists??0)   ? this._getFavourites('artist',sec.favourite_artists)                     : Promise.resolve([]),
         (sec.favourite_tracks??0)    ? this._getFavourites('track',sec.favourite_tracks)                       : Promise.resolve([]),
-        (sec.radio??50)              ? this._getFavourites('radio',sec.radio??50)                               : Promise.resolve([]),
+        (sec.radio??50)              ? this._getFavourites('radio',sec.radio??50,this._radioFavOnly())            : Promise.resolve([]),
         (sec.recently_played??20)    ? this._fetchRecentlyPlayed(sec.recently_played??20)                    : Promise.resolve([]),
         (sec.recently_added??20)     ? this._fetchRecentlyAdded(sec.recently_added??20)                     : Promise.resolve([]),
         (sec.discover??20)           ? this._fetchLibrary('album','random',sec.discover??20)                 : Promise.resolve([]),
@@ -1676,10 +1727,72 @@ class MABrowserCard extends HTMLElement {
       albums=this._sortArtistAlbums(albums);
       const ph=this._placeholder('artist');
       const artAttrs=artUrl?`data-img="${this._esc(artUrl)}" data-placeholder-type="artist"`:'';
-      this._scroll().innerHTML=`<div class="artist-hdr"><div class="artist-hero" ${artAttrs}>${ph}</div><div><div class="artist-detail-name">${this._esc(artistName)}</div><button class="artist-detail-back" data-action="back">&#x2190; Back</button></div></div>${artistTracks.length?this._section('Tracks',artistTracks.map((t,i)=>this._trackRowHtml(t,i+1)).join(''),'track-list',artistTracks.length,this._sectionActions(artistTracks)):''}${albums.length?this._section('Albums','','album-grid',albums.length):(artistTracks.length?'':'<div class="state-box">No albums found</div>')}`;
+      this._scroll().innerHTML=`<div class="artist-hdr"><div class="artist-hero" ${artAttrs}>${ph}</div><div class="artist-info"><div class="artist-detail-name">${this._esc(artistName)}</div><div class="artist-btns"><button class="artist-detail-back" data-action="back">&#x2190; Back</button>${uri?`<button class="artist-radio-btn" data-action="artist-radio" data-uri="${this._esc(uri)}" title="Endless mix of this artist and similar music">&#x221E;&#xFE0E; Artist radio</button>`:''}</div><div id="artistBio" data-uri="${this._esc(uri||'')}"></div></div></div>${artistTracks.length?this._section('Tracks',artistTracks.map((t,i)=>this._trackRowHtml(t,i+1)).join(''),'track-list',artistTracks.length,this._sectionActions(artistTracks)):''}${albums.length?this._section('Albums','','album-grid',albums.length):(artistTracks.length?'':'<div class="state-box">No albums found</div>')}`;
       this._hydrateImages(); this._attachClickHandler();
       if(albums.length) this._mountLazy({items:albums,render:a=>this._albumCardHtml(a)});
+      this._fillArtistBio(uri);
     } catch(e){this._err(e,()=>this._renderArtistDetail(artistName,artUrl,uri));}
+  }
+  // Biographies / descriptions can contain HTML (links, <br>): reduce to plain text without running it.
+  _plainText(html) {
+    if(!html) return '';
+    return (new DOMParser().parseFromString(String(html).replace(/<br\s*\/?>/gi,'\n'),'text/html').body.textContent||'').trim();
+  }
+  // Renders [meta line] [genres] [description with Read more] into el (artist + album pages)
+  _mountInfoBlock(el,{meta='',genres=[],text=''}) {
+    text=this._plainText(text);
+    if(!meta && !text && !genres.length) return;
+    el.innerHTML=(meta?`<div class="album-meta">${this._esc(meta)}</div>`:'')
+      +(genres.length?`<div class="artist-genres">${this._esc(genres.join(' \u00b7 '))}</div>`:'')
+      +(text?`<div class="artist-bio">${this._esc(text)}</div>`:'');
+    const bio=el.querySelector('.artist-bio');
+    if(bio && text.length>300) {
+      bio.classList.add('clamped');
+      const more=document.createElement('button'); more.className='artist-bio-more'; more.textContent='Read more';
+      more.addEventListener('click',()=>{ const c=bio.classList.toggle('clamped'); more.textContent=c?'Read more':'Show less'; });
+      el.appendChild(more);
+    }
+  }
+  // Fills the album's type / year / label, genres and description next to the cover (album pages only)
+  async _fillAlbumInfo(uri) {
+    const parsed=this._parseUri(uri); if(!parsed||!this._maToken) return;
+    try {
+      if(!await this._waitForWS()) return;
+      const get=async(item_id,provider)=>{ try { return await this._wsSend('music/albums/get_album',{item_id,provider_instance_id_or_domain:provider}); } catch(_) { return null; } };
+      const main=await get(parsed.item_id,parsed.provider);
+      let desc=main?.metadata?.description||'';
+      // The library copy often has no description; streaming-provider copies may (try up to two).
+      if(!desc) {
+        const maps=(main?.provider_mappings||[]).map(m=>({id:m.item_id,prov:m.provider_instance||m.provider_domain,dom:m.provider_domain}))
+          .filter(m=>m.id&&m.prov&&m.prov!=='library'&&m.dom!=='library'&&!(m.prov===parsed.provider&&String(m.id)===String(parsed.item_id))).slice(0,2);
+        for(const m of maps){ const a=await get(m.id,m.prov); if(a?.metadata?.description){ desc=a.metadata.description; break; } }
+      }
+      const el=this._$('albumInfo'); if(!el||el.dataset.uri!==uri) return; // user already left this page
+      const md=main?.metadata||{};
+      const kind={single:'Single',ep:'EP',compilation:'Compilation',live:'Live',soundtrack:'Soundtrack'}[String(main?.album_type||'').toLowerCase()]||'';
+      const date=md.release_date?String(md.release_date).slice(0,10):'';
+      const meta=[kind,date||main?.year,md.label].filter(Boolean).join(' \u00b7 ');
+      const genres=Array.isArray(md.genres)?md.genres.filter(g=>typeof g==='string'&&g).slice(0,8):[];
+      this._mountInfoBlock(el,{meta,genres,text:desc});
+    } catch(e) { console.warn('[MA Card] album info failed:',e.message); }
+  }
+  // Fills the biography / genres next to the artist picture from MA's artist metadata.
+  // Runs after the page is drawn, so a slow or missing biography never delays the page.
+  async _fillArtistBio(uri) {
+    const parsed=this._parseUri(uri); if(!parsed||!this._maToken) return;
+    try {
+      if(!await this._waitForWS()) return;
+      const refs=await this._artistProviderRefs(parsed); // the artist first, then its provider mappings
+      let desc='', genres=[];
+      for(const r of refs.slice(0,3)) {
+        let a; try { a=await this._wsSend('music/artists/get_artist',{item_id:r.item_id,provider_instance_id_or_domain:r.provider}); } catch(_) { continue; }
+        const md=a?.metadata||{};
+        if(!genres.length && Array.isArray(md.genres)) genres=md.genres.filter(g=>typeof g==='string'&&g).slice(0,8);
+        if(md.description) { desc=md.description; break; }
+      }
+      const el=this._$('artistBio'); if(!el||el.dataset.uri!==uri) return; // user already left this page
+      this._mountInfoBlock(el,{genres,text:desc});
+    } catch(e) { console.warn('[MA Card] artist biography failed:',e.message); }
   }
   // The artist itself plus every streaming-provider mapping it has, as {item_id, provider} pairs.
   // A library artist only carries library data in its own URI; the provider mappings are what
@@ -1757,22 +1870,31 @@ class MABrowserCard extends HTMLElement {
       const inAlbum=type==='album';
       this._scroll().innerHTML=`<div class="artist-hdr">
           <div class="a-art-wrap" style="width:90px;height:90px;flex-shrink:0" ${artAttrs}>${ph}</div>
-          <div>
+          <div class="artist-info">
             <div class="artist-detail-name">${this._esc(name)}</div>
-            ${artist?`<div class="a-artist" style="margin-bottom:8px">${this._esc(artist)}</div>`:''}
-            <button class="artist-detail-back" data-action="back">&#x2190; Back</button>
+            ${artist?`<div class="a-artist" style="margin-bottom:${inAlbum&&tracks.length?'2':'8'}px">${this._esc(artist)}</div>`:''}
+            ${inAlbum&&tracks.length?`<div class="album-stats">${this._albumStats(tracks)}</div>`:''}
+            <div class="artist-btns"><button class="artist-detail-back" data-action="back">&#x2190; Back</button></div>
+            ${inAlbum?`<div id="albumInfo" data-uri="${this._esc(uri)}"></div>`:''}
           </div>
         </div>
         ${tracks.length?this._section('Tracks','','track-list',tracks.length,this._sectionActions(tracks,!!fetchMore)):'<div class="state-box">No tracks found</div>'}`;
       this._hydrateImages(); this._attachClickHandler();
       if(tracks.length) this._mountLazy({items:tracks,done,fetchMore,render:(t,i)=>this._trackRowHtml(t,i+1,inAlbum,type==='podcast')});
+      if(inAlbum) this._fillAlbumInfo(uri);
     } catch(e){this._err(e,()=>this._renderContentDetail(uri,type,name,artist,artUrl));}
+  }
+  // "12 tracks · 48 min" for an album's track list
+  _albumStats(tracks) {
+    const total=tracks.reduce((n,t)=>n+(+t.duration||0),0), mins=Math.round(total/60);
+    const dur=!total?'':mins>=60?`${Math.floor(mins/60)} hr${mins%60?` ${mins%60} min`:''}`:`${Math.max(1,mins)} min`;
+    return [`${tracks.length} track${tracks.length===1?'':'s'}`,dur].filter(Boolean).join(' \u00b7 ');
   }
   async _renderTracks() { return this._renderLibraryList({title:'All Tracks',mediaType:'track',wrapClass:'track-list',cardFn:(t,i)=>this._trackRowHtml(t,i+1),retry:()=>this._renderTracks()}); }
   async _renderPlaylists() { return this._renderLibraryList({title:'Playlists',mediaType:'playlist',wrapClass:'album-grid',cardFn:a=>this._albumCardHtml(a,'playlist'),retry:()=>this._renderPlaylists()}); }
   async _renderPodcasts() { return this._renderLibraryList({title:'Podcasts',mediaType:'podcast',wrapClass:'album-grid',cardFn:a=>this._albumCardHtml(a,'podcast'),retry:()=>this._renderPodcasts()}); }
   async _renderAudiobooks() { return this._renderLibraryList({title:'Audiobooks',mediaType:'audiobook',wrapClass:'album-grid',cardFn:a=>this._albumCardHtml(a,'audiobook'),retry:()=>this._renderAudiobooks()}); }
-  async _renderRadio() { return this._renderLibraryList({title:'Radio Stations',mediaType:'radio',wrapClass:'radio-grid',cardFn:a=>this._radioCardHtml(a),favoritesOnly:true,orderBy:this._favOrderBy(),retry:()=>this._renderRadio()}); }
+  async _renderRadio() { return this._renderLibraryList({title:'Radio Stations',mediaType:'radio',wrapClass:'radio-grid',cardFn:a=>this._radioCardHtml(a),favoritesOnly:this._radioFavOnly(),orderBy:this._favOrderBy(),retry:()=>this._renderRadio()}); }
 
   async _playAll(items,shuffle) {
     if(!items.length||!this._selectedPlayer){if(!this._selectedPlayer)alert('Select a player first');return;}
@@ -1807,6 +1929,17 @@ class MABrowserCard extends HTMLElement {
   }
 
   // ── CARD HTML BUILDERS ────────────────────────────────────────
+  // data-* attributes that let the right-click menu jump to an item's artist(s) / album
+  _gotoAttrs(item, withAlbum) {
+    let out='';
+    const artists=(item?.artists||[]).filter(a=>a&&a.uri&&a.name).slice(0,4).map(a=>({uri:a.uri,name:a.name}));
+    if(artists.length) out+=` data-artists="${this._esc(JSON.stringify(artists))}"`;
+    if(withAlbum&&item?.album?.uri) {
+      const al=item.album;
+      out+=` data-album-uri="${this._esc(al.uri)}" data-album-name="${this._esc(al.name||'')}" data-album-artist="${this._esc(this._artistName(al)||this._artistName(item))}" data-album-art="${this._esc(this._artUrl(al)||this._artUrl(item)||'')}"`;
+    }
+    return out;
+  }
   _albumCardHtml(item, forceType) {
     const artUrl=this._artUrl(item);
     const mediaType=forceType||item.media_type||'album';
@@ -1816,7 +1949,7 @@ class MABrowserCard extends HTMLElement {
       ? `data-img="${this._esc(artUrl)}" data-placeholder-type="${mediaType}"`
       : (useMaLogo ? `data-ma-logo="${mediaType}"` : '');
     const artist=this._artistName(item),uri=item.uri||'',name=item.name||'';
-    return `<div class="album-card" data-uri="${this._esc(uri)}" data-type="${mediaType}" data-name="${this._esc(name)}" data-artist="${this._esc(artist)}" data-art="${this._esc(artUrl||'')}"${this._favAttr(item)}>
+    return `<div class="album-card" data-uri="${this._esc(uri)}" data-type="${mediaType}" data-name="${this._esc(name)}" data-artist="${this._esc(artist)}" data-art="${this._esc(artUrl||'')}"${this._favAttr(item)}${mediaType==='album'?this._gotoAttrs(item,false):''}>
       <div class="a-art-wrap" ${artAttrs}>${ph}<div class="a-overlay"><div class="play-circle">&#x25B6;&#xFE0E;</div></div><div class="playing-badge">&#x25B6;&#xFE0E; playing</div></div>
       <div class="a-name" title="${this._esc(name)}">${this._esc(name)}</div>
       <div class="a-artist">${this._esc(artist)}</div>
@@ -1849,7 +1982,7 @@ class MABrowserCard extends HTMLElement {
       ? `data-img="${this._esc(artUrl)}" data-placeholder-type="${mediaType}"`
       : (useMaLogo ? `data-ma-logo="${mediaType}"` : '');
     const uri=item.uri||'',name=item.name||'';
-    return `<div class="album-card" data-uri="${this._esc(uri)}" data-type="${mediaType}" data-name="${this._esc(name)}" data-artist="" data-art="${this._esc(artUrl||'')}"${this._favAttr(item)}>
+    return `<div class="album-card" data-uri="${this._esc(uri)}" data-type="${mediaType}" data-name="${this._esc(name)}" data-artist="${this._esc(this._artistName(item))}" data-art="${this._esc(artUrl||'')}"${this._favAttr(item)}${mediaType==='album'?this._gotoAttrs(item,false):mediaType==='track'?this._gotoAttrs(item,true):''}>
       <div class="a-art-wrap" ${artAttrs}>${ph}<div class="a-overlay"><div class="play-circle">&#x25B6;&#xFE0E;</div></div></div>
       <div class="a-name" title="${this._esc(name)}">${this._esc(name)}</div>
     </div>`;
@@ -1905,7 +2038,7 @@ class MABrowserCard extends HTMLElement {
     const artAttrs=artUrl?`data-img="${this._esc(artUrl)}" data-placeholder-type="track"`:'';
     const artist=this._artistName(item),meta=inAlbum?artist:[artist,item.album?.name].filter(Boolean).join(' \u00b7 ');
     const uri=item.uri||'',name=item.name||'';
-    return `<div class="track-row" data-uri="${this._esc(uri)}" data-type="track" data-name="${this._esc(name)}"${noFav?' data-nofav="1"':this._favAttr(item)}>
+    return `<div class="track-row" data-uri="${this._esc(uri)}" data-type="track" data-name="${this._esc(name)}"${noFav?' data-nofav="1"':this._favAttr(item)}${this._gotoAttrs(item,true)}>
       <div class="tr-num">${num}</div><div class="tr-art" ${artAttrs}>${ph}</div>
       <div class="tr-info"><div class="tr-name">${this._esc(name)}</div>${meta?`<div class="tr-meta">${this._esc(meta)}</div>`:''}</div>
       <div class="tr-dur">${this._fmtDur(item.duration)}</div>
@@ -2009,12 +2142,19 @@ class MABrowserCard extends HTMLElement {
       })();
       return;
     }
+    const radioEl=e.target.closest('[data-action="artist-radio"]'); if(radioEl){this._toast('Starting artist radio\u2026'); this._playMedia(radioEl.dataset.uri,'artist','radio'); return;}
     const backEl=e.target.closest('[data-action="back"]'); if(backEl){this._goBack();return;}
   }
   _handleCtx(e) {
     const el=e.target.closest('.album-card')||e.target.closest('.artist-card')||e.target.closest('.track-row');
     if(!el||!el.dataset.uri) return; e.preventDefault();
     this._showCtxMenu(e.clientX,e.clientY,el.dataset.uri,el.dataset.type||'album',el.dataset.name||'',el.dataset.artist||'',el.dataset.art||'',el.dataset);
+  }
+  // Opens an artist page; looks the artist up first (best effort) so the page gets its picture
+  async _gotoArtist(a) {
+    let art='';
+    if(this._wsReady) { try { art=this._artUrl(await this._wsSend('music/item_by_uri',{uri:a.uri}))||''; } catch(_) {} }
+    this._renderArtistDetail(a.name,art,a.uri);
   }
   _showCtxMenu(x,y,uri,type,name,artist,artUrl,ds={}) {
     this._dismissCtx();
@@ -2023,21 +2163,43 @@ class MABrowserCard extends HTMLElement {
     const browseItem=(type==='album'||type==='playlist'||type==='artist'||type==='podcast')
       ?`<div class="ctx-item" data-browse="1"><span class="ctx-ico">&#x2630;&#xFE0E;</span>${browseLabel}</div>`
       :'';
-    menu.innerHTML=`${browseItem}<div class="ctx-item" data-enqueue="play"><span class="ctx-ico">&#x25B6;&#xFE0E;</span>Play now</div>
+    const radioItem=type==='artist'?'<div class="ctx-item" data-enqueue="radio"><span class="ctx-ico">&#x221E;&#xFE0E;</span>Artist radio</div>':'';
+    menu.innerHTML=`${browseItem}${radioItem}<div class="ctx-item" data-enqueue="play"><span class="ctx-ico">&#x25B6;&#xFE0E;</span>Play now</div>
       <div class="ctx-item" data-enqueue="shuffle"><span class="ctx-ico">&#x21C4;&#xFE0E;</span>Shuffle now</div>
       <div class="ctx-item" data-enqueue="next"><span class="ctx-ico">&#x23ED;&#xFE0E;</span>Play next</div>
       <div class="ctx-item" data-enqueue="add"><span class="ctx-ico">+</span>Add to queue</div>
       <div class="ctx-item" data-enqueue="shuffle_add"><span class="ctx-ico">&#x21C4;&#xFE0E;</span>Shuffle add to queue</div>`;
-    menu.querySelectorAll('.ctx-item').forEach(item=>item.addEventListener('click',e=>{
+    // "Go to album" (tracks) and "Go to artist" (tracks + albums; one entry per artist if several).
+    // The details normally ride along on the element; items that came without them (e.g. Recently
+    // Played / Recently Added) are looked up once the menu is open and the entries appear then.
+    let artists=[]; try { artists=JSON.parse(ds.artists||'[]'); } catch(_) {}
+    let albumInfo=ds.albumUri?{uri:ds.albumUri,name:ds.albumName||'',artist:ds.albumArtist||'',art:ds.albumArt||''}:null;
+    const onItem=(item,e)=>{
       e.stopPropagation();
       if(item.dataset.browse){
         this._pushScreen();
         if(type==='artist') this._renderArtistDetail(name,artUrl,uri);
         else this._renderContentDetail(uri,type,name,artist,artUrl);
       }
+      else if(item.dataset.goto==='album'){
+        if(albumInfo){ this._pushScreen(); this._renderContentDetail(albumInfo.uri,'album',albumInfo.name,albumInfo.artist,albumInfo.art); }
+      }
+      else if(item.dataset.goto==='artist'){
+        const a=artists[+item.dataset.gi]; if(a){ this._pushScreen(); this._gotoArtist(a); }
+      }
       else this._playMedia(uri,type,item.dataset.enqueue);
       this._dismissCtx();
-    }));
+    };
+    const wire=el=>el.addEventListener('click',e=>onItem(el,e));
+    menu.querySelectorAll('.ctx-item').forEach(wire);
+    const renderGoto=()=>{
+      menu.querySelectorAll('[data-goto]').forEach(n=>n.remove());
+      const goto=[];
+      if(type==='track'&&albumInfo) goto.push('<div class="ctx-item" data-goto="album"><span class="ctx-ico">&#x25C9;&#xFE0E;</span>Go to album</div>');
+      if(type==='track'||type==='album') artists.forEach((a,i)=>goto.push(`<div class="ctx-item" data-goto="artist" data-gi="${i}"><span class="ctx-ico">&#x266A;&#xFE0E;</span>${artists.length>1?'Go to artist \u00b7 '+this._esc(a.name):'Go to artist'}</div>`));
+      if(goto.length) { menu.insertAdjacentHTML('beforeend',goto.join('')); menu.querySelectorAll('[data-goto]').forEach(wire); }
+    };
+    renderGoto();
     const card=this.shadowRoot.querySelector('.card'); card.appendChild(menu); this._ctxMenu=menu;
     const cardRect=card.getBoundingClientRect(); let mx=x-cardRect.left,my=y-cardRect.top;
     menu.style.cssText=`position:absolute;left:${mx}px;top:${my}px;`;
@@ -2048,6 +2210,15 @@ class MABrowserCard extends HTMLElement {
       if(mr.bottom>cr.bottom)menu.style.top=Math.max(0,my-mr.height)+'px';
     };
     requestAnimationFrame(fit);
+    if((type==='track'||type==='album') && uri && this._wsReady && (!artists.length || (type==='track'&&!albumInfo))) {
+      this._wsSend('music/item_by_uri',{uri}).then(full=>{
+        if(!full||!menu.isConnected) return;
+        const arts=(full.artists||[]).filter(a=>a&&a.uri&&a.name).slice(0,4).map(a=>({uri:a.uri,name:a.name}));
+        if(arts.length) artists=arts;
+        if(type==='track'&&!albumInfo&&full.album?.uri) albumInfo={uri:full.album.uri,name:full.album.name||'',artist:this._artistName(full.album)||this._artistName(full),art:this._artUrl(full.album)||this._artUrl(full)||''};
+        renderGoto(); fit();
+      }).catch(()=>{});
+    }
 
     // Contextual "Add to / Remove from favourites". Only offered when:
     //  - an MA token is configured (favourites go over the MA websocket),
@@ -2083,18 +2254,238 @@ class MABrowserCard extends HTMLElement {
     if(!this._nowPlayingUri) return;
     this._scroll().querySelectorAll('.album-card').forEach(card=>card.classList.toggle('now-playing',card.dataset.uri===this._nowPlayingUri));
   }
-  _toggleQueue(){this._queueVisible?this._hideQueue():this._showQueue();}
-  async _showQueue() {
-    if(!this._selectedPlayer) return; this._queueVisible=true;
-    const card=this.shadowRoot.querySelector('.card'); const panel=document.createElement('div');
-    panel.className='queue-panel'; panel.id='queuePanel';
+  _toggleQueue(){
+    if(this._$('queueTab')) return; // the Queue tab is already showing it
+    this._$('queuePanel')?this._hideQueue():this._showQueue();
+  }
+  // Header (now-playing art/title) + empty list. The overlay adds a close button; the tab doesn't.
+  _queueShellHtml(withClose) {
     const state=this._hass.states[this._selectedPlayer];
     const artPath=this._imageUrl(state?.attributes.entity_picture_local||state?.attributes.entity_picture);
     const title=state?.attributes.media_title||'Queue',artist=state?.attributes.media_artist||'';
     const queueArtStyle = artPath ? `background-image:url("${artPath}");background-size:cover;background-position:center;` : '';
     const queueArtContent = artPath ? '' : '&#9834;&#xFE0E;';
-    panel.innerHTML=`<div class="queue-header"><div class="queue-art" style="${queueArtStyle}">${queueArtContent}</div><div class="queue-title-wrap"><div class="queue-title" id="qTitle">${this._esc(title)}</div><div class="queue-subtitle" id="qSub">${this._esc(artist)}</div></div><button class="queue-close" id="qClose">&#x2715;&#xFE0E;</button></div><div class="queue-scroll" id="qScroll"><div class="state-box"><div class="spinner"></div></div></div>`;
+    return `<div class="queue-header"><div class="queue-art" style="${queueArtStyle}">${queueArtContent}</div><div class="queue-title-wrap"><div class="queue-title" id="qTitle">${this._esc(title)}</div><div class="queue-subtitle" id="qSub">${this._esc(artist)}</div></div>${withClose?'<button class="queue-close" id="qClose">&#x2715;&#xFE0E;</button>':''}</div><div class="queue-scroll" id="qScroll"><div class="state-box"><div class="spinner"></div></div></div>`;
+  }
+  // Overlay version (opened by tapping the now-playing row)
+  async _showQueue() {
+    if(!this._selectedPlayer) return; this._queueVisible=true;
+    const card=this.shadowRoot.querySelector('.card'); const panel=document.createElement('div');
+    panel.className='queue-panel'; panel.id='queuePanel';
+    panel.innerHTML=this._queueShellHtml(true);
     card.appendChild(panel); panel.querySelector('#qClose').addEventListener('click',()=>this._hideQueue());
+    this._mountQueueActions(panel);
+    await this._fillQueue(panel);
+  }
+  // Main-window version (the "Queue" nav tab)
+  async _renderQueue() {
+    this._curScreen = () => this._renderQueue();
+    this._lazyStop(); if(this._imgObserver) this._imgObserver.disconnect();
+    this._queueVisible = true;
+    const host = this._scroll();
+    if(!this._selectedPlayer || !this._hass) {
+      host.innerHTML = '<div class="queue-tab" id="queueTab"><div class="state-box">Select a player to see its queue</div></div>';
+      return;
+    }
+    host.innerHTML = `<div class="queue-tab" id="queueTab">${this._queueShellHtml(false)}</div>`;
+    host.scrollTop = 0;
+    this._mountQueueActions(host);
+    await this._fillQueue(host);
+  }
+  // Inserts the actions bar (Save as playlist) just above the list inside root
+  _mountQueueActions(root) {
+    const list = root.querySelector('#qScroll'); if(!list) return;
+    const bar = document.createElement('div'); bar.className = 'queue-actions'; bar.id = 'qActions';
+    list.before(bar);
+    this._queueActionsIdle(bar);
+  }
+  // "Save as playlist" bar: a button that turns into a name field + Save / Cancel
+  _queueActionsIdle(bar) {
+    bar.innerHTML = '<button class="retry-btn" id="qSaveBtn">&#x2B; Save queue as playlist</button>';
+    bar.querySelector('#qSaveBtn').addEventListener('click', () => this._queueActionsPrompt(bar));
+  }
+  _queueActionsPrompt(bar) {
+    const d = new Date();
+    const def = `Queue ${d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}`;
+    bar.innerHTML = '<input class="queue-name-inp" id="qName" type="text" placeholder="Playlist name" /><button class="retry-btn" id="qSaveGo">Save</button><button class="retry-btn secondary" id="qSaveCancel">Cancel</button>';
+    const inp = bar.querySelector('#qName'), go = bar.querySelector('#qSaveGo');
+    inp.value = def; inp.focus(); inp.select();
+    inp.addEventListener('keydown', e => {
+      e.stopPropagation(); // don't let HA / the card swallow typing
+      if(e.key === 'Enter') go.click();
+      if(e.key === 'Escape') this._queueActionsIdle(bar);
+    });
+    bar.querySelector('#qSaveCancel').addEventListener('click', () => this._queueActionsIdle(bar));
+    go.addEventListener('click', async () => {
+      const name = inp.value.trim();
+      if(!name) { inp.focus(); return; }
+      go.disabled = true; go.textContent = 'Saving\u2026'; inp.disabled = true;
+      const ok = await this._saveQueueAsPlaylist(name);
+      if(bar.isConnected) this._queueActionsIdle(bar);
+      if(ok) this._toast(`Saved \u201c${name}\u201d (${ok} tracks)`);
+    });
+  }
+  // Creates a new MA playlist and fills it with every track in the player's queue.
+  // Returns the number of tracks saved, or 0 on failure.
+  async _saveQueueAsPlaylist(name) {
+    try {
+      if(!await this._waitForWS()) throw new Error('No Music Assistant connection');
+      const queueId=this._hass.states[this._selectedPlayer]?.attributes?.active_queue;
+      if(!queueId) throw new Error('No active queue found');
+      const total=(await this._wsSend('player_queues/get',{queue_id:queueId}))?.items??0;
+      // Page through the whole queue (not just the 200 the list view shows)
+      let items=[];
+      for(let off=0; off<total; off+=200) {
+        const page=await this._wsSend('player_queues/items',{queue_id:queueId,limit:Math.min(200,total-off),offset:off});
+        if(!page?.length) break;
+        items=items.concat(page);
+      }
+      const uris=items.map(it=>it.media_item?.uri).filter(Boolean);
+      if(!uris.length) throw new Error('Queue has no saveable tracks');
+      const pl=await this._wsSend('music/playlists/create_playlist',{name});
+      const id=pl?.item_id;
+      if(id==null) throw new Error('Playlist was not created');
+      await this._wsSend('music/playlists/add_playlist_tracks',{db_playlist_id:id,uris});
+      this._libCache={}; // so the Playlists tab picks up the new one
+      return uris.length;
+    } catch(e) {
+      console.warn('[MA Card] save queue as playlist failed:', e);
+      this._toast(`Couldn\u2019t save playlist: ${e?.message||e}`);
+      return 0;
+    }
+  }
+  // Drag to reorder, using pointer events (mouse + touch) on each row's grip.
+  //  - Upcoming tracks: dragging moves them within the queue (player_queues/move_item).
+  //  - Already-played tracks: dragging adds a COPY into the queue at the drop position and the
+  //    played entry stays in the history. (Music Assistant won't reliably move an item that is
+  //    before the current track, so re-queueing is done as "play next" + move.)
+  _enableQueueDrag(qScroll, queueId, historyStart) {
+    const rowsOf = () => [...qScroll.querySelectorAll('.queue-item')];
+    const upcomingOf = () => rowsOf().filter(r => !r.classList.contains('past') && !r.classList.contains('active'));
+    qScroll.querySelectorAll('.qi-grip').forEach(grip => {
+      // a click on the grip must never trigger the row's "jump to this track"
+      grip.addEventListener('click', e => e.stopPropagation());
+      grip.addEventListener('pointerdown', down => {
+        if(down.button !== undefined && down.button !== 0) return;
+        const row = grip.closest('.queue-item');
+        if(row.classList.contains('active')) return;
+        down.preventDefault();
+        const fromPast = row.classList.contains('past');
+        const scroller = this._$('queueTab') ? this._scroll() : qScroll;
+        const startY = down.clientY, startScroll = scroller.scrollTop;
+        const fromIdx = fromPast ? -1 : upcomingOf().indexOf(row);
+        let lastY = startY, target = fromIdx, raf = 0, moved = false;
+        grip.setPointerCapture(down.pointerId);
+
+        const clearMarks = () => rowsOf().forEach(r => r.classList.remove('drop-before','drop-after'));
+        const update = () => {
+          const dy = (lastY - startY) + (scroller.scrollTop - startScroll);
+          if(Math.abs(dy) > 3) moved = true;
+          row.classList.add('dragging');
+          row.style.transform = `translateY(${dy}px)`;
+          clearMarks();
+          const others = upcomingOf().filter(r => r !== row);
+          // a played track only counts as "dropped" once it is below the playing row
+          const act = qScroll.querySelector('.queue-item.active');
+          if(fromPast && act && lastY < act.getBoundingClientRect().bottom) { target = -1; return; }
+          target = others.filter(r => { const b = r.getBoundingClientRect(); return b.top + b.height/2 < lastY; }).length;
+          if(!others.length) return;
+          if(target < others.length) others[target].classList.add('drop-before');
+          else others[others.length-1].classList.add('drop-after');
+        };
+        // auto-scroll when held near the top/bottom edge of the scrolling area
+        const loop = () => {
+          const sr = scroller.getBoundingClientRect(), edge = 36;
+          if(lastY < sr.top + edge) scroller.scrollTop -= Math.ceil((sr.top + edge - lastY) / 4);
+          else if(lastY > sr.bottom - edge) scroller.scrollTop += Math.ceil((lastY - (sr.bottom - edge)) / 4);
+          update();
+          raf = requestAnimationFrame(loop);
+        };
+        const move = e => { lastY = e.clientY; };
+        const finish = async (cancelled) => {
+          cancelAnimationFrame(raf);
+          grip.removeEventListener('pointermove', move);
+          grip.removeEventListener('pointerup', up);
+          grip.removeEventListener('pointercancel', cancel);
+          try { grip.releasePointerCapture(down.pointerId); } catch(_) {}
+          const others = upcomingOf().filter(r => r !== row);
+          clearMarks();
+          row.classList.remove('dragging'); row.style.transform = '';
+          if(cancelled || !moved || target < 0) return;
+
+          if(fromPast) {
+            // anchor on the row we were dropped next to, so it works even if the queue shifted
+            const before = target < others.length;
+            const anchor = before ? others[target] : others[others.length-1];
+            await this._requeueTrack(queueId, row, anchor?.dataset.qid, !before);
+            return;
+          }
+          const shift = target - fromIdx;
+          if(shift === 0) return;
+          // move the row in the DOM straight away, then tell Music Assistant
+          if(target < others.length) others[target].before(row); else others[others.length-1].after(row);
+          rowsOf().forEach((r, i) => {
+            r.dataset.n = String(historyStart + i + 1);
+            const num = r.querySelector('.qi-num');
+            if(num && !r.classList.contains('active')) num.textContent = r.dataset.n;
+          });
+          try {
+            await this._wsSend('player_queues/move_item', { queue_id: queueId, queue_item_id: row.dataset.qid, pos_shift: shift });
+          } catch(err) {
+            console.warn('[MA Card] queue move failed:', err);
+            this._toast(`Couldn\u2019t move track: ${err?.message||err}`);
+            this._reloadQueue(); // put the list back to what MA really has
+          }
+        };
+        const up = () => finish(false);
+        const cancel = () => finish(true);
+        grip.addEventListener('pointermove', move);
+        grip.addEventListener('pointerup', up);
+        grip.addEventListener('pointercancel', cancel);
+        raf = requestAnimationFrame(loop);
+      });
+    });
+  }
+  // Adds a copy of an already-played track to the queue next to the anchor row
+  // (before it, or after it when `after` is true).
+  async _requeueTrack(queueId, row, anchorQid, after) {
+    const uri = row.dataset.uri, name = row.querySelector('.qi-name')?.textContent || 'Track';
+    try {
+      if(!uri) throw new Error('This track has no URI to re-queue');
+      await this._hass.callService('music_assistant','play_media',{entity_id:this._selectedPlayer,media_id:uri,media_type:'track',enqueue:'next'});
+      // The copy now sits straight after the playing track; find it and the anchor in the fresh queue
+      const q = await this._wsSend('player_queues/get',{queue_id:queueId});
+      const start = (q?.current_index ?? 0) + 1;
+      const fresh = await this._wsSend('player_queues/items',{queue_id:queueId,limit:200,offset:start});
+      const j = fresh?.findIndex(it => String(it.queue_item_id) === String(anchorQid)) ?? -1;
+      const copy = fresh?.[0];
+      if(copy && copy.media_item?.uri === uri && j > 0) {
+        const shift = after ? j : j - 1;
+        if(shift !== 0) await this._wsSend('player_queues/move_item',{queue_id:queueId,queue_item_id:copy.queue_item_id,pos_shift:shift});
+      }
+      this._toast(`Added \u201c${name}\u201d to the queue`);
+    } catch(err) {
+      console.warn('[MA Card] re-queue failed:', err);
+      this._toast(`Couldn\u2019t re-queue track: ${err?.message||err}`);
+    }
+    this._reloadQueue();
+  }
+  // Re-render whichever queue UI is currently showing (player changed, track jumped, etc.)
+  _reloadQueue() {
+    if(this._$('queueTab')) { this._renderQueue(); return; }
+    if(this._$('queuePanel')) { this._hideQueue(); this._showQueue(); }
+  }
+  _centerQueueRow(el) {
+    if(!el) return;
+    if(this._$('queueTab')) {
+      const sc=this._scroll(), r=el.getBoundingClientRect(), sr=sc.getBoundingClientRect();
+      sc.scrollTo({top: sc.scrollTop + (r.top - sr.top) - sc.clientHeight/2 + r.height/2, behavior:'smooth'});
+    } else el.scrollIntoView({block:'center',behavior:'smooth'});
+  }
+  // Loads the queue items into the #qScroll found inside root (overlay panel or main scroller)
+  async _fillQueue(root) {
+    const state=this._hass.states[this._selectedPlayer];
+    const artist=state?.attributes.media_artist||'';
     try {
       if(!await this._waitForWS()) throw new Error('Queue view needs the MA access token (ma_token) configured, and a working MA connection (ingress or HTTPS).');
       const queueId=this._hass.states[this._selectedPlayer]?.attributes?.active_queue;
@@ -2103,8 +2494,9 @@ class MABrowserCard extends HTMLElement {
       const currentIndex=queueState?.current_index??0,totalItems=queueState?.items??0;
       const historyStart=Math.max(0,currentIndex-3);
       const queueItems=await this._wsSend('player_queues/items',{queue_id:queueId,limit:Math.min(200,totalItems-historyStart),offset:historyStart});
-      const subEl=panel.querySelector('#qSub'); if(subEl)subEl.textContent=`${artist?artist+' \u00b7 ':''}${totalItems} tracks`;
-      const qScroll=panel.querySelector('#qScroll');
+      const subEl=root.querySelector('#qSub'); if(subEl)subEl.textContent=`${artist?artist+' \u00b7 ':''}${totalItems} tracks`;
+      const qScroll=root.querySelector('#qScroll');
+      if(!qScroll) return; // view was replaced while loading
       if(!queueItems?.length){qScroll.innerHTML='<div class="state-box">Queue is empty</div>';return;}
       // Identify the playing row by its queue_item_id (reliable under shuffle / after
       // reordering), falling back to the list position implied by current_index.
@@ -2118,14 +2510,14 @@ class MABrowserCard extends HTMLElement {
         const artAttrs=artUrl?`data-img="${this._esc(artUrl)}" data-placeholder-type="track"`:'';
         const trackPh=this._placeholder('track');
         const isActive=i===curPos,isPast=i<curPos;
-        return `<div class="queue-item${isActive?' active':''}${isPast?' past':''}" data-qid="${this._esc(String(item.queue_item_id??''))}" data-n="${historyStart+i+1}"><div class="qi-num">${isActive?'&#x25B6;&#xFE0E;':historyStart+i+1}</div><div class="qi-art" ${artAttrs}>${trackPh}</div><div class="qi-info"><div class="qi-name">${this._esc(item.media_item?.name||item.name||'')}</div>${item.media_item?.artists?.[0]?.name?`<div class="qi-artist">${this._esc(item.media_item.artists[0].name)}</div>`:''}</div><div class="qi-dur">${this._fmtDur(item.duration)}</div></div>`;
+        return `<div class="queue-item${isActive?' active':''}${isPast?' past':''}" data-qid="${this._esc(String(item.queue_item_id??''))}" data-uri="${this._esc(item.media_item?.uri||'')}" data-n="${historyStart+i+1}"><div class="qi-num">${isActive?'&#x25B6;&#xFE0E;':historyStart+i+1}</div><div class="qi-art" ${artAttrs}>${trackPh}</div><div class="qi-info"><div class="qi-name">${this._esc(item.media_item?.name||item.name||'')}</div>${item.media_item?.artists?.[0]?.name?`<div class="qi-artist">${this._esc(item.media_item.artists[0].name)}</div>`:''}</div><div class="qi-dur">${this._fmtDur(item.duration)}</div>${i!==curPos?'<div class="qi-grip" title="'+(i<curPos?'Drag back into the queue':'Drag to reorder')+'"></div>':''}</div>`;
       }).join('');
       qScroll.querySelectorAll('[data-img]').forEach(el=>{
         const url=el.dataset.img,type=el.dataset.placeholderType,ph=type?this._placeholder(type):this._placeholder('track');
         delete el.dataset.img;delete el.dataset.placeholderType;
         this._loadImgInto(url,el,ph);
       });
-      setTimeout(()=>{const active=qScroll.querySelector('.queue-item.active');if(active)active.scrollIntoView({block:'center',behavior:'smooth'});},100);
+      setTimeout(()=>this._centerQueueRow(qScroll.querySelector('.queue-item.active')),100);
 
       // Play a track out of sequence: click any queue row to jump playback to it.
       let jumping = false;
@@ -2146,9 +2538,8 @@ class MABrowserCard extends HTMLElement {
               this._lastNpKey = '';
               this._updateNowPlaying();
               setTimeout(() => {
-                if (!this._queueVisible) return; // user closed the panel meanwhile
-                this._hideQueue();
-                this._showQueue();
+                if (!this._queueVisible) return; // user closed the panel / left the tab meanwhile
+                this._reloadQueue();
               }, 1200);
             })
             .catch(e => {
@@ -2158,7 +2549,8 @@ class MABrowserCard extends HTMLElement {
             .finally(() => { jumping = false; });
         });
       });
-    } catch(e){const qs=panel.querySelector('#qScroll');if(qs)qs.innerHTML=`<div class="state-box"><div class="err-txt">${e.message}</div></div>`;}
+      this._enableQueueDrag(qScroll, queueId, historyStart);
+    } catch(e){const qs=root.querySelector('#qScroll');if(qs)qs.innerHTML=`<div class="state-box"><div class="err-txt">${this._esc(e.message)}</div></div>`;}
   }
   _hideQueue(){this._queueVisible=false;const p=this.shadowRoot.getElementById('queuePanel');if(p)p.remove();}
   async _clearQueue() {
@@ -2170,6 +2562,19 @@ class MABrowserCard extends HTMLElement {
   _playerCmd(cmd){if(!this._selectedPlayer)return;this._hass.callService('media_player',cmd==='previous'?'media_previous_track':'media_next_track',{entity_id:this._selectedPlayer});}
   _toggleShuffle(){if(!this._selectedPlayer)return;const cur=this._hass.states[this._selectedPlayer]?.attributes.shuffle;this._hass.callService('media_player','shuffle_set',{entity_id:this._selectedPlayer,shuffle:!cur});}
   _toggleRepeat(){if(!this._selectedPlayer)return;const modes=['off','one','all'],cur=this._hass.states[this._selectedPlayer]?.attributes.repeat||'off';this._hass.callService('media_player','repeat_set',{entity_id:this._selectedPlayer,repeat:modes[(modes.indexOf(cur)+1)%modes.length]});}
+  // Small "NN%" pop-up shown while the volume slider is being moved
+  _showVolToast(pct) {
+    const card=this.shadowRoot.querySelector('.card'); if(!card) return;
+    let t=this._volToastEl;
+    if(!t||!t.isConnected){ t=document.createElement('div'); t.className='vol-toast'; card.appendChild(t); this._volToastEl=t; }
+    t.textContent=`${pct}%`;
+    t.classList.add('show');
+    this._hideVolToastSoon(this._volHeld?4000:1000);
+  }
+  _hideVolToastSoon(ms) {
+    clearTimeout(this._volToastTimer);
+    this._volToastTimer=setTimeout(()=>{ if(this._volHeld) return this._hideVolToastSoon(1000); this._volToastEl?.classList.remove('show'); },ms);
+  }
   _setVolume(level){if(!this._selectedPlayer)return;this._hass.callService('media_player','volume_set',{entity_id:this._selectedPlayer,volume_level:Math.round(level*100)/100});}
   _toggleMute(){if(!this._selectedPlayer)return;const muted=this._hass.states[this._selectedPlayer]?.attributes.is_volume_muted;this._hass.callService('media_player','volume_mute',{entity_id:this._selectedPlayer,is_volume_muted:!muted});}
   _volColor(pct) {
@@ -2257,13 +2662,13 @@ class MABrowserCard extends HTMLElement {
       this._updateQueueHeader(q.current_item);
       const rows=[...qScroll.querySelectorAll('.queue-item')];
       const pos=rows.findIndex(r=>r.dataset.qid===String(id));
-      if(pos<0){ this._hideQueue(); this._showQueue(); return; } // new track isn't in the loaded window
+      if(pos<0){ this._reloadQueue(); return; } // new track isn't in the loaded window
       rows.forEach((r,i)=>{
         r.classList.toggle('active',i===pos); r.classList.toggle('past',i<pos);
         const num=r.querySelector('.qi-num');
         if(num) num.textContent=i===pos?'\u25B6\uFE0E':String(rows[i].dataset.n||i+1);
       });
-      rows[pos].scrollIntoView({block:'center',behavior:'smooth'});
+      this._centerQueueRow(rows[pos]);
     } catch(e) {}
   }
   connectedCallback() {
@@ -2400,7 +2805,7 @@ class MABrowserCardEditor extends HTMLElement {
     const c=this._config,sec=c.home_sections||{};
     const sp=this._v('sidebar_position','left'),pp=this._v('player_position','bottom');
     const th=this._v('theme','auto'),ca=this._v('click_action','play'),st=this._v('show_title',true);
-    const spc=this._v('show_podcasts',false),sab=this._v('show_audiobooks',false);
+    const spc=this._v('show_podcasts',false),sab=this._v('show_audiobooks',false),rfo=this._v('radio_favourites_only',true)!==false;
     const mpOpts=Object.keys(this._hass?.states||{}).filter(e=>e.startsWith('media_player.')).sort()
       .map(e=>({value:e,label:(this._hass.states[e].attributes.friendly_name||e)+' ('+e+')'}));
     if(c.default_player&&!mpOpts.some(o=>o.value===c.default_player)) mpOpts.push({value:c.default_player,label:c.default_player});
@@ -2414,6 +2819,7 @@ class MABrowserCardEditor extends HTMLElement {
       +this._textField('ma_url','MA Server URL',c.ma_url||'','http://192.168.1.x:8095','Original MA address including port; optional with ingress, useful for rewriting artwork URLs')
       +'<div class="section-title">Recommended</div>'
       +this._pwField('ma_token','MA Access Token',c.ma_token||'','eyJ...','MA \u2192 Profile \u2192 Access Tokens \u2014 enables Recently Played &amp; Recently Added, Browse, Queue view and Add/Remove favourites')
+      +this._textField('ma_username','MA Username',c.ma_username||'','e.g. paul','Optional: the Music Assistant user whose favourites and library are shown. MA keeps favourites per user, so set this if favourites are missing or incomplete')
       +'<div class="section-title">Layout</div>'
       +'<div class="field-row"><label>Sidebar position</label><select id="sidebar_position"><option value="left"'+(sp==='left'?' selected':'')+'>Left (default)</option><option value="top"'+(sp==='top'?' selected':'')+'>Top (horizontal nav bar)</option></select></div>'
       +'<div class="field-row"><label>Player position</label><select id="player_position"><option value="bottom"'+(pp==='bottom'?' selected':'')+'>Bottom (default)</option><option value="top"'+(pp==='top'?' selected':'')+'>Top</option></select><div class="hint">In top sidebar mode: bottom pins player to card bottom</div></div>'
@@ -2445,6 +2851,7 @@ class MABrowserCardEditor extends HTMLElement {
       +this._selectField('favourites_sort','Favourites sort order',[{value:'alpha',label:'Alphabetical (A-Z, default)'},{value:'last_played',label:'Last played'},{value:'most_played',label:'Most played'},{value:'least_played',label:'Least played'}],this._v('favourites_sort','alpha'),'Order of favourite playlists, albums, artists, tracks and radio. Play counts are as recorded by Music Assistant; items with no plays are still shown')
       +'<div class="section-title">Content Types</div>'
       +'<div class="toggle-row"><div><div class="toggle-label">Show Podcasts</div><div class="toggle-hint">Adds a Podcasts section to the sidebar and search</div></div><label class="toggle-switch"><input type="checkbox" id="show_podcasts"'+(spc?' checked':'')+' /><span class="toggle-track"></span></label></div>'
+      +'<div class="toggle-row"><div><div class="toggle-label">Radio: favourites only</div><div class="toggle-hint">Off shows every station in your MA library on the home page and Radio tab</div></div><label class="toggle-switch"><input type="checkbox" id="radio_favourites_only"'+(rfo?' checked':'')+' /><span class="toggle-track"></span></label></div>'
       +'<div class="toggle-row"><div><div class="toggle-label">Show Audiobooks</div><div class="toggle-hint">Adds an Audiobooks section to the sidebar and search</div></div><label class="toggle-switch"><input type="checkbox" id="show_audiobooks"'+(sab?' checked':'')+' /><span class="toggle-track"></span></label></div>'
       +'<div class="section-title">Search Results Order</div>'
       +'<div class="hint" style="margin-bottom:10px;font-size:12px">Order sections appear in on the search results screen</div>'
@@ -2594,13 +3001,14 @@ class MABrowserCardEditor extends HTMLElement {
     sr.addEventListener('pointerdown',e=>e.stopPropagation());
     sr.addEventListener('mousedown',e=>e.stopPropagation());
     sr.addEventListener('touchstart',e=>e.stopPropagation(),{passive:true});
-    ['config_entry_id','ma_url','ma_addon_slug','title','subtitle','icon','area'].forEach(id=>{const el=sr.getElementById(id);if(el)el.addEventListener('change',()=>self._set(id,el.value.trim()||undefined));});
+    ['config_entry_id','ma_url','ma_username','ma_addon_slug','title','subtitle','icon','area'].forEach(id=>{const el=sr.getElementById(id);if(el)el.addEventListener('change',()=>self._set(id,el.value.trim()||undefined));});
     const tokenEl=sr.getElementById('ma_token');if(tokenEl)tokenEl.addEventListener('change',()=>self._set('ma_token',tokenEl.value.trim()||undefined));
     self._attachPlayersListeners();
     ['sidebar_position','player_position','theme','click_action','artist_album_sort','favourites_sort','default_player'].forEach(id=>{const el=sr.getElementById(id);if(el)el.addEventListener('change',()=>self._set(id,el.value));});
     const showTitle=sr.getElementById('show_title');if(showTitle)showTitle.addEventListener('change',()=>self._set('show_title',showTitle.checked));
     const showPodcasts=sr.getElementById('show_podcasts');if(showPodcasts)showPodcasts.addEventListener('change',()=>self._set('show_podcasts',showPodcasts.checked));
     ['auto_follow','use_app_area','show_all_playing_players'].forEach(id=>{const el=sr.getElementById(id);if(el)el.addEventListener('change',()=>self._set(id,el.checked));});
+    const radioFav=sr.getElementById('radio_favourites_only');if(radioFav)radioFav.addEventListener('change',()=>self._set('radio_favourites_only',radioFav.checked));
     const showAudiobooks=sr.getElementById('show_audiobooks');if(showAudiobooks)showAudiobooks.addEventListener('change',()=>self._set('show_audiobooks',showAudiobooks.checked));
     ['height','sidebar_width','tile_size','font_size','manual_hold_minutes'].forEach(id=>{
       const slider=sr.getElementById(id),numBox=sr.getElementById(id+'_num');if(!slider||!numBox)return;
@@ -2661,3 +3069,5 @@ class MABrowserCardEditor extends HTMLElement {
 }
 
 customElements.define('ma-browser-card-editor', MABrowserCardEditor);
+
+console.info('%c Music Assistant Media Hub %c v3.14.1 ','background:#c9a84c;color:#000;font-weight:700;padding:2px 4px;border-radius:3px 0 0 3px','background:#333;color:#fff;padding:2px 4px;border-radius:0 3px 3px 0');
